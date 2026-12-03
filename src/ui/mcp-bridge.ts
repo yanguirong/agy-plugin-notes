@@ -1,4 +1,5 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
+import { PLUGIN_DISPLAY_NAME, PLUGIN_VERSION } from '../shared/constants';
 
 export interface LaunchArgs {
   view?: 'wall' | 'kanban' | 'calendar';
@@ -117,7 +118,7 @@ class NotesBridge {
       });
       return;
     }
-    const app = new App({ name: '智能便签', version: '0.1.0' }, {});
+    const app = new App({ name: PLUGIN_DISPLAY_NAME, version: PLUGIN_VERSION }, {});
     // Handlers must exist before connect() so the initial notifications are not dropped.
     app.ontoolinput = (params: any) => this.emitLaunch((params?.arguments ?? {}) as LaunchArgs);
     app.ontoolresult = (result: any) => {
