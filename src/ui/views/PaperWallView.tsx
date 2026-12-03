@@ -127,7 +127,7 @@ export function PaperWallView(p: PaperWallProps) {
   const initialMountRef = useRef(true);
   const prevWindowRef = useRef(0);
 
-  const visible = p.notes.slice(0, windowSize);
+  const visible = useMemo(() => p.notes.slice(0, windowSize), [p.notes, windowSize]);
   const hidden = p.notes.length - visible.length;
 
   useFlipBoard(wallGridRef, [visible], { active: p.active ?? true });
