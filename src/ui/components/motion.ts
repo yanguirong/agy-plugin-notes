@@ -259,6 +259,33 @@ function resolveScrollEl(card: HTMLElement, boundary: HTMLElement): Element {
   return card.closest('.laneBody, .scrollArea') ?? boundary;
 }
 
+/**
+ * Measures a card's resting viewport rect from layout geometry (`offset*` + scroll offsets)
+ * so ancestor/card CSS transforms (e.g. `.viewLayer` tab slide, `cardIn`, `:hover`) never poison FLIP baselines.
+ */
+function measureLayoutRect(el: HTMLElement): DOMRect {
+  let left = 0;
+  let top = 0;
+  let cur: HTMLElement | null = el;
+  while (cur) {
+    left += cur.offsetLeft;
+    top += cur.offsetTop;
+    const parent = cur.offsetParent as HTMLElement | null;
+    if (parent) {
+      left += parent.clientLeft;
+      top += parent.clientTop;
+    }
+    cur = parent;
+  }
+  let p = el.parentElement;
+  while (p) {
+    left -= p.scrollLeft;
+    top -= p.scrollTop;
+    p = p.parentElement;
+  }
+  return new DOMRect(left, top, el.offsetWidth, el.offsetHeight);
+}
+
 function captureCards(container: HTMLElement): {
   nextMap: Map<string, CardSnapshot>;
   cardEls: Map<string, HTMLElement>;
@@ -271,7 +298,7 @@ function captureCards(container: HTMLElement): {
     if (!id) continue;
     const scrollEl = resolveScrollEl(card, container);
     nextMap.set(id, {
-      rect: card.getBoundingClientRect(),
+      rect: measureLayoutRect(card),
       scrollTop: scrollEl.scrollTop,
       scrollLeft: scrollEl.scrollLeft,
       scrollEl,
