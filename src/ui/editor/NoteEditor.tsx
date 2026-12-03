@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/core';
+import { NodeSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import {
   Bold,
@@ -22,9 +23,13 @@ import {
   Trash2,
   Undo2,
   Unlink,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useDismiss, usePresence } from '../components/motion';
+import { createPortal } from 'react-dom';
+import { useDialogFocus, useDismiss, usePresence } from '../components/motion';
 import { CODE_LANGUAGES, toggleNoteCodeBlock } from './noteCodeBlock';
 import { buildMediaExtensions, type MediaAssetBridge } from './NoteMediaViews';
 import { buildNoteRichTextExtensions, getEditorMarkdown } from './noteRichText';
@@ -66,6 +71,46 @@ function normalizeLinkUrl(raw: string): string {
   return `https://${trimmed}`;
 }
 
+function imageElementToPngBlob(img: HTMLImageElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) {
+      reject(new Error('Image has zero dimensions'));
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      reject(new Error('Canvas 2D context unavailable'));
+      return;
+    }
+    ctx.drawImage(img, 0, 0, w, h);
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('Failed to encode PNG'));
+    }, 'image/png');
+  });
+}
+
+function enrichClipboardHtml(html: string, assetImgs: Map<string, HTMLImageElement>): string {
+  if (!html || assetImgs.size === 0 || typeof DOMParser === 'undefined') return html;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  let changed = false;
+  doc.querySelectorAll<HTMLImageElement>('img[data-note-asset]').forEach((imgEl) => {
+    if (imgEl.getAttribute('src')) return;
+    const assetRef = imgEl.getAttribute('data-note-asset');
+    const domImg = assetRef ? assetImgs.get(assetRef) : undefined;
+    if (domImg?.src) {
+      imgEl.setAttribute('src', domImg.src);
+      changed = true;
+    }
+  });
+  return changed ? doc.body.innerHTML : html;
+}
+
 export function NoteEditor({
   initialMarkdown,
   disabled = false,
@@ -88,6 +133,15 @@ export function NoteEditor({
   const [compactToolbar, setCompactToolbar] = useState<boolean>(() =>
     typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 480px)').matches),
   );
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
+  const [lightboxZoomed, setLightboxZoomed] = useState(false);
+  const lastLightboxRef = useRef<{ src: string; alt: string } | null>(null);
+  if (lightbox) lastLightboxRef.current = lightbox;
+  const displayLightbox = lightbox ?? lastLightboxRef.current;
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
+  const lightboxPresence = usePresence(Boolean(lightbox), 180);
+  useDialogFocus(lightboxRef, Boolean(lightbox));
+
   const rootRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const onChangeRef = useRef(onChange);
@@ -121,6 +175,10 @@ export function NoteEditor({
     const { ImageExt, FileExt } = buildMediaExtensions({
       getAsset: (ref) => bridgeRef.current.getAsset(ref),
       openFile: (ref, displayName) => bridgeRef.current.openFile(ref, displayName),
+      onPreviewImage: (img) => {
+        setLightboxZoomed(false);
+        setLightbox(img);
+      },
     });
     return buildNoteRichTextExtensions({
       readonly: false,
@@ -175,6 +233,10 @@ export function NoteEditor({
   useEffect(() => {
     if (!closePopoversRef) return;
     closePopoversRef.current = () => {
+      if (lightbox) {
+        setLightbox(null);
+        return true;
+      }
       if (headingOpen || linkOpen || tableOpen || moreOpen) {
         setHeadingOpen(false);
         setLinkOpen(false);
@@ -188,7 +250,7 @@ export function NoteEditor({
     return () => {
       closePopoversRef.current = null;
     };
-  }, [closePopoversRef, headingOpen, linkOpen, tableOpen, moreOpen]);
+  }, [closePopoversRef, lightbox, headingOpen, linkOpen, tableOpen, moreOpen]);
 
   const openLinkEditor = useCallback((ed: Editor) => {
     setHeadingOpen(false);
@@ -220,6 +282,111 @@ export function NoteEditor({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [editor, disabled, openLinkEditor]);
 
+  // Capture/bubble clipboard copy & cut so selected images copy as real image/png + resolved HTML
+  useEffect(() => {
+    if (!editor) return;
+    interface CopySnapshot {
+      type: 'copy' | 'cut';
+      assetImgs: Map<string, HTMLImageElement>;
+      selectedImg: HTMLImageElement | null;
+      isImageNodeSelection: boolean;
+      selectedNodeAttrs: Record<string, any> | null;
+    }
+    let pending: CopySnapshot | null = null;
+
+    const onCapture = (e: ClipboardEvent) => {
+      pending = null;
+      const target = e.target as Node | null;
+      const active = document.activeElement;
+      const inside =
+        (rootRef.current && target && rootRef.current.contains(target)) ||
+        (rootRef.current && active && rootRef.current.contains(active));
+      if (!inside || !rootRef.current) return;
+
+      const assetImgs = new Map<string, HTMLImageElement>();
+      rootRef.current.querySelectorAll<HTMLElement>('.neImageWrap[data-note-asset]').forEach((wrapEl) => {
+        const ref = wrapEl.getAttribute('data-note-asset');
+        const imgEl = wrapEl.querySelector<HTMLImageElement>('img');
+        if (ref && imgEl?.src) assetImgs.set(ref, imgEl);
+      });
+      const selectedImg = rootRef.current.querySelector<HTMLImageElement>('.neImageWrap[data-selected="true"] img');
+      const sel = editor.state.selection;
+      const isImageNodeSelection = sel instanceof NodeSelection && sel.node.type.name === 'image';
+      pending = {
+        type: e.type === 'cut' ? 'cut' : 'copy',
+        assetImgs,
+        selectedImg,
+        isImageNodeSelection,
+        selectedNodeAttrs: isImageNodeSelection ? { ...sel.node.attrs } : null,
+      };
+    };
+
+    const onBubble = (e: ClipboardEvent) => {
+      const snap = pending;
+      pending = null;
+      if (!snap) return;
+      const dt = e.clipboardData;
+      if (!dt) return;
+
+      const rawHtml = dt.getData('text/html');
+      const plain = dt.getData('text/plain');
+      let html = enrichClipboardHtml(rawHtml, snap.assetImgs);
+
+      // If focus was inside a contentEditable=false NodeView child (e.g. resize handle), synthesize HTML.
+      if (!html && snap.isImageNodeSelection && snap.selectedImg?.src) {
+        const img = document.createElement('img');
+        img.src = snap.selectedImg.src;
+        if (snap.selectedNodeAttrs?.alt) img.alt = String(snap.selectedNodeAttrs.alt);
+        if (snap.selectedNodeAttrs?.width) img.setAttribute('width', String(snap.selectedNodeAttrs.width));
+        if (typeof snap.selectedNodeAttrs?.src === 'string' && snap.selectedNodeAttrs.src.startsWith('notes-asset:')) {
+          img.setAttribute('data-note-asset', snap.selectedNodeAttrs.src);
+        }
+        img.setAttribute('data-pm-slice', '0 0 []');
+        html = img.outerHTML;
+        if (snap.type === 'cut' && !disabled && !editor.isDestroyed) {
+          editor.chain().focus().deleteSelection().run();
+        }
+      }
+
+      if (html && (html !== rawHtml || !rawHtml)) {
+        e.preventDefault();
+        dt.setData('text/html', html);
+        if (!rawHtml) dt.setData('text/plain', '');
+      }
+
+      const targetImg =
+        snap.selectedImg ??
+        (snap.isImageNodeSelection && typeof snap.selectedNodeAttrs?.src === 'string'
+          ? snap.assetImgs.get(snap.selectedNodeAttrs.src) ?? null
+          : null);
+      const isSingleImage = Boolean(targetImg) && (snap.isImageNodeSelection || plain === '');
+
+      if (isSingleImage && targetImg && targetImg.complete && targetImg.naturalWidth > 0) {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+          try {
+            const pngPromise = imageElementToPngBlob(targetImg);
+            const itemData: Record<string, Blob | Promise<Blob>> = { 'image/png': pngPromise };
+            if (html) itemData['text/html'] = new Blob([html], { type: 'text/html' });
+            void navigator.clipboard.write([new ClipboardItem(itemData)]).catch(() => undefined);
+          } catch {
+            /* Keep synchronous clipboardData HTML fallback */
+          }
+        }
+      }
+    };
+
+    window.addEventListener('copy', onCapture, true);
+    window.addEventListener('cut', onCapture, true);
+    window.addEventListener('copy', onBubble, false);
+    window.addEventListener('cut', onBubble, false);
+    return () => {
+      window.removeEventListener('copy', onCapture, true);
+      window.removeEventListener('cut', onCapture, true);
+      window.removeEventListener('copy', onBubble, false);
+      window.removeEventListener('cut', onBubble, false);
+    };
+  }, [editor, disabled]);
+
   // Capture-phase clipboard paste for images & files
   useEffect(() => {
     if (!editor || disabled) return;
@@ -233,6 +400,10 @@ export function NoteEditor({
 
       const dt = e.clipboardData;
       if (!dt) return;
+      const html = dt.getData('text/html');
+      if (html && html.includes('data-pm-slice') && (html.includes('data-note-asset') || html.includes('data-note-file'))) {
+        return;
+      }
       const files: File[] = [];
       if (dt.items && dt.items.length > 0) {
         for (const item of Array.from(dt.items)) {
@@ -929,6 +1100,55 @@ export function NoteEditor({
           <EditorContent editor={editor} />
         </div>
       </div>
+
+      {lightboxPresence.mounted && displayLightbox && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={lightboxRef}
+              className="neLightboxOverlay"
+              data-state={lightboxPresence.state}
+              role="dialog"
+              aria-modal="true"
+              aria-label={displayLightbox.alt || '图片预览'}
+              onClick={() => setLightbox(null)}
+            >
+              <div className="neLightboxBar" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="neLightboxBtn"
+                  title={lightboxZoomed ? '适应窗口' : '原图大小'}
+                  aria-label={lightboxZoomed ? '适应窗口' : '原图大小'}
+                  aria-pressed={lightboxZoomed}
+                  onClick={() => setLightboxZoomed((z) => !z)}
+                >
+                  {lightboxZoomed ? <ZoomOut size={16} /> : <ZoomIn size={16} />}
+                </button>
+                <button
+                  type="button"
+                  className="neLightboxBtn"
+                  title="关闭 (Esc)"
+                  aria-label="关闭图片预览"
+                  onClick={() => setLightbox(null)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="neLightboxStage" data-zoomed={lightboxZoomed ? 'true' : undefined}>
+                <img
+                  className="neLightboxImg"
+                  src={displayLightbox.src}
+                  alt={displayLightbox.alt}
+                  draggable={false}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLightboxZoomed((z) => !z);
+                  }}
+                />
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

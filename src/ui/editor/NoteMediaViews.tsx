@@ -7,6 +7,7 @@ import { NoteFile, NoteImage } from './noteRichText';
 export interface MediaAssetBridge {
   getAsset(ref: string): Promise<{ dataUrl: string; mimeType: string; size: number } | null>;
   openFile(ref: string, displayName?: string): Promise<void>;
+  onPreviewImage?: (image: { src: string; alt: string }) => void;
 }
 
 function clampPct(value: number, min = 15, max = 100): number {
@@ -199,7 +200,9 @@ function createNoteImageNodeView(bridge: MediaAssetBridge) {
         as="span"
         ref={wrapRef}
         className="neImageWrap"
+        data-note-asset={src.startsWith('notes-asset:') ? src : undefined}
         data-selected={selected ? 'true' : undefined}
+        data-sized={savedWidth ? 'true' : undefined}
         style={savedWidth ? { width: savedWidth } : undefined}
       >
         {loading ? (
@@ -230,6 +233,12 @@ function createNoteImageNodeView(bridge: MediaAssetBridge) {
               title={title}
               draggable={false}
               style={savedWidth ? { width: '100%', maxWidth: '100%' } : undefined}
+              onDoubleClick={(e) => {
+                if (!resolvedUrl || !bridge.onPreviewImage) return;
+                e.preventDefault();
+                e.stopPropagation();
+                bridge.onPreviewImage({ src: resolvedUrl, alt });
+              }}
               onError={() => setMissing(true)}
             />
             <span ref={hudRef} className="neImageHud" contentEditable={false} aria-hidden="true" />
