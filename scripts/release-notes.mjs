@@ -48,14 +48,9 @@ export function buildReleaseNotes({ version, repository, changelogBody }) {
 
   const tag = version.startsWith('v') ? version : `v${version}`;
   const zipUrl = `https://github.com/${repository}/releases/download/${tag}/agy-plugin-notes.zip`;
-  const repoUrl = `https://github.com/${repository}`;
 
   return [
     `**插件安装：只需下载 [\`agy-plugin-notes.zip\`](${zipUrl})，解压至 \`~/.gemini/config/plugins/\` 即可使用。**`,
-    '',
-    '`agy-plugin-notes.zip.sha256` 仅用于文件完整性校验，GitHub 自动生成的 `Source code (zip / tar.gz)` 是源码归档，**均非插件安装包**，普通用户无需下载。',
-    '',
-    `⭐ 喜欢这款插件的话，欢迎[给仓库点个 Star](${repoUrl}) 支持一下！`,
     '',
     changelogBody.trim(),
     '',

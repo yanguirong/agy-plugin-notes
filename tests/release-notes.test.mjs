@@ -31,7 +31,7 @@ test('release-notes: extracts matching version section and rejects missing ones'
   assert.throws(() => extractChangelogSection(sample, '9.9.9'), /Missing changelog section/);
 });
 
-test('release-notes: builds user-facing markdown with download link and disclaimer', () => {
+test('release-notes: builds user-facing markdown with download link without extra disclaimer', () => {
   const notes = buildReleaseNotes({
     version: '0.1.1',
     repository: 'yanguirong/agy-plugin-notes',
@@ -42,8 +42,8 @@ test('release-notes: builds user-facing markdown with download link and disclaim
     notes,
     /https:\/\/github\.com\/yanguirong\/agy-plugin-notes\/releases\/download\/v0\.1\.1\/agy-plugin-notes\.zip/,
   );
-  assert.match(notes, /均非插件安装包/);
-  assert.match(notes, /给仓库点个 Star/);
+  assert.doesNotMatch(notes, /均非插件安装包/);
+  assert.doesNotMatch(notes, /给仓库点个 Star/);
   assert.match(notes, /### 改进/);
 });
 
