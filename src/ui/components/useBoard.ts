@@ -1,0 +1,445 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AgyModelOption,
+  AgyProjectOption,
+  DshDetectResult,
+  DshImportResult,
+  NoteRecord,
+  NotesPublicSettings,
+  TaskStatus,
+  UpdateInstallState,
+  UpdateNotice,
+  WebdavStatus,
+} from '../../shared/types';
+import { DEFAULT_NOTE_TITLE, DEFAULT_WEBDAV_INTERVAL_MIN, DEFAULT_WEBDAV_KEEP } from '../../shared/constants';
+import { bridge } from '../mcp-bridge';
+import { MODEL_FALLBACK } from './tokens';
+import { hasPendingUpdateNotice, isInstallInFlight, isSameMajor } from './updateFormat';
+
+export type { DshDetectResult as DshStatus, NotesPublicSettings as BoardSettings, WebdavStatus };
+
+export interface BoardState {
+  loading: boolean;
+  revision: number;
+  notes: NoteRecord[];
+  settings: NotesPublicSettings;
+  webdavStatus: WebdavStatus | null;
+  projects: AgyProjectOption[];
+  models: AgyModelOption[];
+  dsh: DshDetectResult | null;
+  updateNotice: UpdateNotice | null;
+  updateInstall: UpdateInstallState;
+  error: string | null;
+}
+
+const DEFAULT_SETTINGS: NotesPublicSettings = {
+  defaultTitle: DEFAULT_NOTE_TITLE,
+  defaultModel: '',
+  webdav: {
+    enabled: false,
+    url: '',
+    path: 'agy/notes/',
+    username: '',
+    hasPassword: false,
+    intervalMin: DEFAULT_WEBDAV_INTERVAL_MIN,
+    keep: DEFAULT_WEBDAV_KEEP,
+  },
+  dshImportedAt: null,
+  autoCheckUpdates: true,
+  autoInstallUpdates: false,
+};
+
+function normalizeSettings(raw: any): NotesPublicSettings {
+  const w = raw?.webdav ?? {};
+  return {
+    defaultTitle: raw?.defaultTitle || DEFAULT_SETTINGS.defaultTitle,
+    defaultModel: raw?.defaultModel ?? '',
+    webdav: {
+      enabled: Boolean(w.enabled),
+      url: w.url ?? '',
+      path: w.path ?? DEFAULT_SETTINGS.webdav.path,
+      username: w.username ?? '',
+      hasPassword: Boolean(w.hasPassword ?? w.password),
+      intervalMin: Number(w.intervalMin ?? DEFAULT_WEBDAV_INTERVAL_MIN),
+      keep: Number(w.keep ?? DEFAULT_WEBDAV_KEEP),
+    },
+    dshImportedAt: raw?.dshImportedAt ?? null,
+    autoCheckUpdates: raw?.autoCheckUpdates !== false,
+    autoInstallUpdates: Boolean(raw?.autoInstallUpdates),
+  };
+}
+
+function normalizeDsh(raw: any): DshDetectResult | null {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    available: Boolean(raw.available),
+    dshHome: String(raw.dshHome ?? ''),
+    noteCount: Number(raw.noteCount ?? 0),
+    assetCount: Number(raw.assetCount ?? 0),
+    alreadyImportedCount: Number(raw.alreadyImportedCount ?? 0),
+  };
+}
+
+const noteOf = (r: any): NoteRecord | null => (r?.note && typeof r.note === 'object' ? r.note : r?.id ? r : null);
+
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e ?? '操作失败');
+}
+
+export function useBoard() {
+  const [state, setState] = useState<BoardState>({
+    loading: true,
+    revision: 0,
+    notes: [],
+    settings: DEFAULT_SETTINGS,
+    webdavStatus: null,
+    projects: [],
+    models: MODEL_FALLBACK,
+    dsh: null,
+    updateNotice: null,
+    updateInstall: { status: 'idle' },
+    error: null,
+  });
+  const revRef = useRef(0);
+  const notesRef = useRef<NoteRecord[]>([]);
+  notesRef.current = state.notes;
+  const autoAttemptedVersionRef = useRef('');
+
+  const applySnapshot = useCallback((snap: any) => {
+    if (!snap || typeof snap !== 'object') return;
+    if (typeof snap.revision === 'number') revRef.current = snap.revision;
+    setState((s) => ({
+      ...s,
+      loading: false,
+      revision: revRef.current,
+      notes: Array.isArray(snap.notes) ? snap.notes : s.notes,
+      settings: snap.settings ? normalizeSettings(snap.settings) : s.settings,
+      webdavStatus: 'webdavStatus' in snap ? (snap.webdavStatus ?? null) : s.webdavStatus,
+      projects: Array.isArray(snap.projects) ? snap.projects : s.projects,
+      models: Array.isArray(snap.models) && snap.models.length > 0 ? snap.models : s.models,
+      dsh: 'dshStatus' in snap || 'dshImportStatus' in snap ? normalizeDsh(snap.dshStatus ?? snap.dshImportStatus) : s.dsh,
+      updateNotice: 'updateNotice' in snap && snap.updateNotice ? (snap.updateNotice as UpdateNotice) : s.updateNotice,
+      updateInstall:
+        'updateInstall' in snap && snap.updateInstall
+          ? (snap.updateInstall as UpdateInstallState)
+          : s.updateInstall,
+    }));
+  }, []);
+
+  const setError = useCallback((e: unknown) => {
+    setState((s) => ({ ...s, loading: false, error: e == null ? null : errorText(e) }));
+  }, []);
+
+  const reload = useCallback(async () => {
+    try {
+      applySnapshot(await bridge.rpc('bootstrap'));
+    } catch (e) {
+      setError(e);
+    }
+  }, [applySnapshot, setError]);
+
+  useEffect(() => {
+    let stop = () => {};
+    let cancelled = false;
+    void (async () => {
+      try {
+        await bridge.connect();
+        if (cancelled) return;
+        await reload();
+        stop = bridge.startPolling(
+          () => revRef.current,
+          (r) => {
+            if (!r || r.changed === false) return;
+            if (typeof r.revision === 'number' && r.revision <= revRef.current) return;
+            if (Array.isArray(r.notes)) applySnapshot(r);
+            else void reload();
+          },
+        );
+      } catch (e) {
+        setError(e);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [reload, applySnapshot, setError]);
+
+  const upsert = useCallback((note: NoteRecord | null, revision?: number) => {
+    if (typeof revision === 'number') revRef.current = Math.max(revRef.current, revision);
+    if (!note) return;
+    setState((s) => {
+      const idx = s.notes.findIndex((n) => n.id === note.id);
+      const notes = idx >= 0 ? s.notes.map((n) => (n.id === note.id ? note : n)) : [note, ...s.notes];
+      return { ...s, notes, revision: revRef.current };
+    });
+  }, []);
+
+  /** Optimistic local patch → server → reconcile (rollback on failure). */
+  const mutate = useCallback(
+    async (id: string, optimistic: (n: NoteRecord) => NoteRecord, call: () => Promise<any>) => {
+      const before = notesRef.current.find((n) => n.id === id);
+      if (before) {
+        setState((s) => ({ ...s, notes: s.notes.map((n) => (n.id === id ? optimistic(n) : n)) }));
+      }
+      try {
+        const r = await call();
+        upsert(noteOf(r), r?.revision);
+        return noteOf(r);
+      } catch (e) {
+        if (before) upsert(before);
+        setError(e);
+        throw e;
+      }
+    },
+    [upsert, setError],
+  );
+
+  const api = useMemo(
+    () => ({
+      reload,
+      clearError: () => setError(null),
+      setError,
+
+      async createNote(data: Record<string, unknown>): Promise<NoteRecord> {
+        const r = await bridge.rpc('create_note', { data, ...data });
+        const note = noteOf(r);
+        upsert(note, r?.revision);
+        if (!note) throw new Error('创建失败');
+        return note;
+      },
+
+      async saveNote(id: string, patch: Record<string, unknown>): Promise<NoteRecord> {
+        const r = await bridge.rpc('update_note', { id, patch });
+        const note = noteOf(r);
+        upsert(note, r?.revision);
+        if (!note) throw new Error('保存失败');
+        return note;
+      },
+
+      updateNote(id: string, patch: Record<string, unknown>) {
+        return mutate(
+          id,
+          (n) => {
+            const next: any = { ...n, ...patch, updatedAt: Date.now() };
+            if (patch.dueAt === null) delete next.dueAt;
+            if (patch.schedule === null) delete next.schedule;
+            if (patch.lane && typeof patch.lane === 'object') next.lane = { ...n.lane, ...(patch.lane as object) };
+            return next;
+          },
+          () => bridge.rpc('update_note', { id, patch }),
+        );
+      },
+
+      moveLane(id: string, status: TaskStatus) {
+        return mutate(
+          id,
+          (n) => ({ ...n, lane: { ...(n.lane ?? {}), status } as any, updatedAt: Date.now() }),
+          () => bridge.rpc('move_lane', { id, status }),
+        );
+      },
+
+      async deleteNote(id: string) {
+        const before = notesRef.current.find((n) => n.id === id);
+        setState((s) => ({ ...s, notes: s.notes.filter((n) => n.id !== id) }));
+        try {
+          const r = await bridge.rpc('delete_note', { id });
+          if (typeof r?.revision === 'number') revRef.current = Math.max(revRef.current, r.revision);
+        } catch (e) {
+          if (before) upsert(before);
+          setError(e);
+        }
+      },
+
+      async dispatch(id: string, opts?: { silent?: boolean }) {
+        try {
+          const r = await bridge.rpc('dispatch_note', { id });
+          upsert(noteOf(r), r?.revision);
+          if (!noteOf(r)) void reload();
+        } catch (e) {
+          if (!opts?.silent) setError(e);
+          throw e;
+        }
+      },
+
+      async resetTask(id: string, opts?: { silent?: boolean }) {
+        try {
+          const r = await bridge.rpc('reset_task', { id });
+          upsert(noteOf(r), r?.revision);
+          if (!noteOf(r)) void reload();
+        } catch (e) {
+          if (!opts?.silent) setError(e);
+          throw e;
+        }
+      },
+
+      async updateSettings(patch: Record<string, unknown>) {
+        const r = await bridge.rpc('update_settings', { patch });
+        const raw = r?.settings ?? r;
+        setState((s) => ({
+          ...s,
+          settings: raw && typeof raw === 'object' ? normalizeSettings(raw) : s.settings,
+          webdavStatus: r?.webdavStatus ?? s.webdavStatus,
+        }));
+        return r;
+      },
+
+      async detectDsh() {
+        const r = await bridge.rpc('dsh_detect');
+        const dsh = normalizeDsh(r);
+        setState((s) => ({ ...s, dsh }));
+        return dsh;
+      },
+
+      async importDsh(): Promise<DshImportResult> {
+        const r = await bridge.rpc<DshImportResult>('dsh_import');
+        await reload();
+        return r;
+      },
+
+      async refreshProjects() {
+        try {
+          const r = await bridge.rpc('list_projects');
+          const projects = Array.isArray(r) ? r : r?.projects;
+          if (Array.isArray(projects)) setState((s) => ({ ...s, projects }));
+        } catch {
+          /* keep cached list */
+        }
+      },
+
+      async refreshModels() {
+        try {
+          const r = await bridge.rpc('list_models');
+          const models = Array.isArray(r) ? r : r?.models;
+          if (Array.isArray(models) && models.length > 0) setState((s) => ({ ...s, models }));
+        } catch {
+          /* keep cached list */
+        }
+      },
+
+      async checkUpdates({ force = true, auto = false }: { force?: boolean; auto?: boolean } = {}) {
+        const r = await bridge.rpc<any>('update_check', { force, auto });
+        setState((s) => ({
+          ...s,
+          updateNotice: r?.notice ? (r.notice as UpdateNotice) : s.updateNotice,
+          updateInstall: r?.install ? (r.install as UpdateInstallState) : s.updateInstall,
+        }));
+        return (r?.notice ?? null) as UpdateNotice | null;
+      },
+
+      async dismissUpdate(version: string) {
+        setState((s) => ({
+          ...s,
+          updateNotice: s.updateNotice ? { ...s.updateNotice, dismissedVersion: version } : s.updateNotice,
+        }));
+        try {
+          const r = await bridge.rpc<any>('update_dismiss', { version });
+          if (r?.notice) {
+            setState((s) => ({ ...s, updateNotice: r.notice as UpdateNotice }));
+          }
+        } catch {
+          /* keep optimistic dismissal */
+        }
+      },
+
+      async installUpdate(version: string, { auto = false }: { auto?: boolean } = {}) {
+        if (!auto) {
+          setState((s) => ({ ...s, updateInstall: { status: 'preparing', version } }));
+        }
+        try {
+          const r = await bridge.rpc<any>('update_install', { version, auto });
+          if (r?.install) {
+            setState((s) => ({ ...s, updateInstall: r.install as UpdateInstallState }));
+          }
+          return r;
+        } catch (e) {
+          const errState: UpdateInstallState = { status: 'failed', version, error: errorText(e) };
+          setState((s) => ({ ...s, updateInstall: errState }));
+          throw e;
+        }
+      },
+
+      async refreshUpdateStatus() {
+        try {
+          const r = await bridge.rpc<any>('update_status');
+          setState((s) => ({
+            ...s,
+            updateInstall: r?.install ? (r.install as UpdateInstallState) : s.updateInstall,
+            updateNotice: r?.notice ? (r.notice as UpdateNotice) : s.updateNotice,
+          }));
+          return (r?.install ?? null) as UpdateInstallState | null;
+        } catch {
+          return null;
+        }
+      },
+    }),
+    [reload, setError, upsert, mutate],
+  );
+
+  // Automatic GitHub update check (12s after load + every 6h; server enforces 12h TTL).
+  useEffect(() => {
+    if (state.loading || !state.settings.autoCheckUpdates) return;
+    const startupTimer = window.setTimeout(() => {
+      if (document.visibilityState !== 'hidden') {
+        void api.checkUpdates({ force: false, auto: true }).catch(() => undefined);
+      }
+    }, 12_000);
+    const periodicTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        void api.checkUpdates({ force: false, auto: true }).catch(() => undefined);
+      }
+    }, 6 * 3600_000);
+    return () => {
+      window.clearTimeout(startupTimer);
+      window.clearInterval(periodicTimer);
+    };
+  }, [state.loading, state.settings.autoCheckUpdates, api]);
+
+  // Poll install state every 900ms while an update job is active.
+  const installing = isInstallInFlight(state.updateInstall);
+  useEffect(() => {
+    if (!installing) return;
+    const poll = () => {
+      if (document.visibilityState !== 'hidden') {
+        void api.refreshUpdateStatus();
+      }
+    };
+    const timer = window.setInterval(poll, 900);
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', poll);
+    };
+  }, [installing, api]);
+
+  // Idle auto-install for same-major updates when enabled and no tasks are running.
+  const hasRunningTask = useMemo(
+    () => state.notes.some((n) => !n.archived && n.lane?.status === 'running'),
+    [state.notes],
+  );
+  useEffect(() => {
+    if (state.loading) return;
+    if (!state.settings.autoCheckUpdates || !state.settings.autoInstallUpdates) return;
+    if (hasRunningTask) return;
+    if (isInstallInFlight(state.updateInstall) || state.updateInstall.status === 'completed') return;
+    const notice = state.updateNotice;
+    if (!hasPendingUpdateNotice(notice) || !notice?.canInstall || !notice.version) return;
+    if (!isSameMajor(notice.currentVersion, notice.version)) return;
+    if (autoAttemptedVersionRef.current === notice.version) return;
+
+    autoAttemptedVersionRef.current = notice.version;
+    void api.installUpdate(notice.version, { auto: true }).catch(() => undefined);
+  }, [
+    state.loading,
+    state.settings.autoCheckUpdates,
+    state.settings.autoInstallUpdates,
+    hasRunningTask,
+    state.updateInstall,
+    state.updateNotice,
+    api,
+  ]);
+
+  return { state, api };
+}
+
+export type BoardApi = ReturnType<typeof useBoard>['api'];

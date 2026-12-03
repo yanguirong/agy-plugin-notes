@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="paper" x1="18" y1="14" x2="110" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE48E"/>
+      <stop offset="0.55" stop-color="#F6CB55"/>
+      <stop offset="1" stop-color="#E3B341"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="80" y1="80" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#A97A22"/>
+      <stop offset="1" stop-color="#F4D277"/>
+    </linearGradient>
+  </defs>
+  <path d="M28 13h72c8.3 0 15 6.7 15 15v50L78 115H28c-8.3 0-15-6.7-15-15V28c0-8.3 6.7-15 15-15z" fill="url(#paper)"/>
+  <path d="M28 13h72c8.3 0 15 6.7 15 15v50L78 115H28c-8.3 0-15-6.7-15-15V28c0-8.3 6.7-15 15-15z" stroke="#8A6118" stroke-opacity="0.35" stroke-width="2"/>
+  <path d="M115 78L78 115V92c0-7.7 6.3-14 14-14h23z" fill="url(#fold)"/>
+  <path d="M33 50l10 10 19-21" stroke="#2E2A22" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M72 48h22" stroke="#2E2A22" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round"/>
+  <path d="M34 82h32" stroke="#2E2A22" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round"/>
+</svg>

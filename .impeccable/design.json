@@ -1,0 +1,646 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T17:35:00+08:00",
+  "title": "Design System: 智能便签 (agy-plugin-notes)",
+  "extensions": {
+    "colorMeta": {
+      "cobalt-focus": {
+        "role": "primary",
+        "displayName": "Cobalt Focus",
+        "canonical": "#8ca3ff",
+        "tonalRamp": [
+          "oklch(22% 0.08 266)",
+          "oklch(32% 0.14 266)",
+          "oklch(44% 0.19 266)",
+          "oklch(56% 0.23 266)",
+          "oklch(66% 0.19 266)",
+          "oklch(76% 0.13 266)",
+          "oklch(87% 0.07 266)",
+          "oklch(95% 0.02 266)"
+        ]
+      },
+      "cobalt-focus-light": {
+        "role": "primary",
+        "displayName": "Cobalt Focus (Light)",
+        "canonical": "#2f4ee6",
+        "tonalRamp": [
+          "oklch(20% 0.08 265)",
+          "oklch(31% 0.15 265)",
+          "oklch(43% 0.21 265)",
+          "oklch(53% 0.24 265)",
+          "oklch(65% 0.19 265)",
+          "oklch(76% 0.13 265)",
+          "oklch(87% 0.07 265)",
+          "oklch(95% 0.02 265)"
+        ]
+      },
+      "note-amber": {
+        "role": "primary",
+        "displayName": "Note Amber",
+        "canonical": "#e3b341",
+        "tonalRamp": [
+          "oklch(22% 0.04 84)",
+          "oklch(34% 0.07 84)",
+          "oklch(48% 0.10 84)",
+          "oklch(62% 0.13 84)",
+          "oklch(76% 0.15 84)",
+          "oklch(84% 0.12 84)",
+          "oklch(91% 0.08 84)",
+          "oklch(96% 0.03 84)"
+        ]
+      },
+      "running-cobalt": {
+        "role": "secondary",
+        "displayName": "Running Cobalt",
+        "canonical": "#60a5fa",
+        "tonalRamp": [
+          "oklch(22% 0.07 259)",
+          "oklch(34% 0.12 259)",
+          "oklch(48% 0.17 259)",
+          "oklch(62% 0.21 259)",
+          "oklch(72% 0.16 259)",
+          "oklch(81% 0.11 259)",
+          "oklch(89% 0.06 259)",
+          "oklch(96% 0.02 259)"
+        ]
+      },
+      "running-cobalt-light": {
+        "role": "secondary",
+        "displayName": "Running Cobalt (Light)",
+        "canonical": "#1d4ed8",
+        "tonalRamp": [
+          "oklch(21% 0.08 261)",
+          "oklch(32% 0.14 261)",
+          "oklch(44% 0.19 261)",
+          "oklch(55% 0.22 261)",
+          "oklch(67% 0.17 261)",
+          "oklch(78% 0.11 261)",
+          "oklch(88% 0.06 261)",
+          "oklch(95% 0.02 261)"
+        ]
+      },
+      "done-emerald": {
+        "role": "secondary",
+        "displayName": "Done Emerald",
+        "canonical": "#22c55e",
+        "tonalRamp": [
+          "oklch(22% 0.05 149)",
+          "oklch(34% 0.09 149)",
+          "oklch(48% 0.14 149)",
+          "oklch(62% 0.18 149)",
+          "oklch(72% 0.19 149)",
+          "oklch(82% 0.13 149)",
+          "oklch(90% 0.07 149)",
+          "oklch(96% 0.02 149)"
+        ]
+      },
+      "done-emerald-light": {
+        "role": "secondary",
+        "displayName": "Done Emerald (Light)",
+        "canonical": "#146c34",
+        "tonalRamp": [
+          "oklch(21% 0.05 149)",
+          "oklch(32% 0.10 149)",
+          "oklch(46% 0.14 149)",
+          "oklch(61% 0.17 149)",
+          "oklch(71% 0.15 149)",
+          "oklch(81% 0.11 149)",
+          "oklch(90% 0.06 149)",
+          "oklch(96% 0.02 149)"
+        ]
+      },
+      "warn-ochre": {
+        "role": "secondary",
+        "displayName": "Warn Ochre",
+        "canonical": "#f59e0b",
+        "tonalRamp": [
+          "oklch(22% 0.05 70)",
+          "oklch(35% 0.09 70)",
+          "oklch(50% 0.13 70)",
+          "oklch(64% 0.16 70)",
+          "oklch(77% 0.17 70)",
+          "oklch(85% 0.13 70)",
+          "oklch(92% 0.07 70)",
+          "oklch(96% 0.03 70)"
+        ]
+      },
+      "warn-ochre-light": {
+        "role": "secondary",
+        "displayName": "Warn Ochre (Light)",
+        "canonical": "#9a4408",
+        "tonalRamp": [
+          "oklch(22% 0.05 64)",
+          "oklch(34% 0.09 64)",
+          "oklch(48% 0.13 64)",
+          "oklch(63% 0.16 64)",
+          "oklch(74% 0.15 64)",
+          "oklch(84% 0.11 64)",
+          "oklch(91% 0.06 64)",
+          "oklch(96% 0.02 64)"
+        ]
+      },
+      "danger-vermilion": {
+        "role": "secondary",
+        "displayName": "Danger Vermilion",
+        "canonical": "#fb7b7b",
+        "tonalRamp": [
+          "oklch(22% 0.07 27)",
+          "oklch(34% 0.13 27)",
+          "oklch(48% 0.18 27)",
+          "oklch(64% 0.21 27)",
+          "oklch(73% 0.16 27)",
+          "oklch(82% 0.11 27)",
+          "oklch(90% 0.05 27)",
+          "oklch(96% 0.02 27)"
+        ]
+      },
+      "danger-vermilion-light": {
+        "role": "secondary",
+        "displayName": "Danger Vermilion (Light)",
+        "canonical": "#b91c1c",
+        "tonalRamp": [
+          "oklch(21% 0.07 27)",
+          "oklch(33% 0.13 27)",
+          "oklch(46% 0.18 27)",
+          "oklch(58% 0.22 27)",
+          "oklch(70% 0.16 27)",
+          "oklch(80% 0.11 27)",
+          "oklch(89% 0.05 27)",
+          "oklch(95% 0.02 27)"
+        ]
+      },
+      "danger-solid": {
+        "role": "secondary",
+        "displayName": "Danger Solid",
+        "canonical": "#dc2626",
+        "tonalRamp": [
+          "oklch(21% 0.07 27)",
+          "oklch(33% 0.13 27)",
+          "oklch(46% 0.18 27)",
+          "oklch(58% 0.22 27)",
+          "oklch(70% 0.16 27)",
+          "oklch(80% 0.11 27)",
+          "oklch(89% 0.05 27)",
+          "oklch(95% 0.02 27)"
+        ]
+      },
+      "sky-wash": {
+        "role": "tertiary",
+        "displayName": "Sky Wash",
+        "canonical": "#5a8fd6",
+        "tonalRamp": [
+          "oklch(22% 0.05 253)",
+          "oklch(34% 0.08 253)",
+          "oklch(48% 0.11 253)",
+          "oklch(63% 0.12 253)",
+          "oklch(74% 0.10 253)",
+          "oklch(83% 0.07 253)",
+          "oklch(90% 0.04 253)",
+          "oklch(96% 0.01 253)"
+        ]
+      },
+      "sage-leaf": {
+        "role": "tertiary",
+        "displayName": "Sage Leaf",
+        "canonical": "#6dae52",
+        "tonalRamp": [
+          "oklch(22% 0.04 137)",
+          "oklch(35% 0.07 137)",
+          "oklch(50% 0.10 137)",
+          "oklch(66% 0.13 137)",
+          "oklch(76% 0.11 137)",
+          "oklch(84% 0.08 137)",
+          "oklch(91% 0.05 137)",
+          "oklch(96% 0.02 137)"
+        ]
+      },
+      "rose-blush": {
+        "role": "tertiary",
+        "displayName": "Rose Blush",
+        "canonical": "#d9799a",
+        "tonalRamp": [
+          "oklch(22% 0.04 356)",
+          "oklch(35% 0.08 356)",
+          "oklch(50% 0.11 356)",
+          "oklch(67% 0.12 356)",
+          "oklch(76% 0.10 356)",
+          "oklch(84% 0.07 356)",
+          "oklch(91% 0.04 356)",
+          "oklch(96% 0.01 356)"
+        ]
+      },
+      "iris-mist": {
+        "role": "tertiary",
+        "displayName": "Iris Mist",
+        "canonical": "#9b6fd6",
+        "tonalRamp": [
+          "oklch(22% 0.05 299)",
+          "oklch(35% 0.09 299)",
+          "oklch(49% 0.13 299)",
+          "oklch(62% 0.15 299)",
+          "oklch(73% 0.12 299)",
+          "oklch(82% 0.08 299)",
+          "oklch(90% 0.04 299)",
+          "oklch(96% 0.02 299)"
+        ]
+      },
+      "pewter-fog": {
+        "role": "tertiary",
+        "displayName": "Pewter Fog",
+        "canonical": "#9a9a9a",
+        "tonalRamp": [
+          "oklch(20% 0.002 260)",
+          "oklch(32% 0.002 260)",
+          "oklch(46% 0.002 260)",
+          "oklch(60% 0.002 260)",
+          "oklch(68% 0.002 260)",
+          "oklch(79% 0.002 260)",
+          "oklch(89% 0.002 260)",
+          "oklch(96% 0.001 260)"
+        ]
+      },
+      "graphite-desk": {
+        "role": "neutral",
+        "displayName": "Graphite Desk",
+        "canonical": "#1e1f22",
+        "tonalRamp": [
+          "oklch(16% 0.006 264)",
+          "oklch(24% 0.007 264)",
+          "oklch(32% 0.008 264)",
+          "oklch(44% 0.008 264)",
+          "oklch(58% 0.007 264)",
+          "oklch(72% 0.006 264)",
+          "oklch(85% 0.005 264)",
+          "oklch(95% 0.003 264)"
+        ]
+      },
+      "slate-card": {
+        "role": "neutral",
+        "displayName": "Slate Card",
+        "canonical": "#26272b",
+        "tonalRamp": [
+          "oklch(18% 0.007 264)",
+          "oklch(27% 0.008 264)",
+          "oklch(35% 0.008 264)",
+          "oklch(47% 0.008 264)",
+          "oklch(60% 0.007 264)",
+          "oklch(73% 0.006 264)",
+          "oklch(86% 0.004 264)",
+          "oklch(95% 0.002 264)"
+        ]
+      },
+      "charcoal-raised": {
+        "role": "neutral",
+        "displayName": "Charcoal Raised",
+        "canonical": "#2d2f34",
+        "tonalRamp": [
+          "oklch(19% 0.008 264)",
+          "oklch(30% 0.009 264)",
+          "oklch(39% 0.009 264)",
+          "oklch(50% 0.008 264)",
+          "oklch(63% 0.007 264)",
+          "oklch(76% 0.006 264)",
+          "oklch(87% 0.004 264)",
+          "oklch(96% 0.002 264)"
+        ]
+      },
+      "obsidian-pop": {
+        "role": "neutral",
+        "displayName": "Obsidian Pop",
+        "canonical": "#2a2c31",
+        "tonalRamp": [
+          "oklch(18% 0.008 264)",
+          "oklch(29% 0.009 264)",
+          "oklch(37% 0.009 264)",
+          "oklch(49% 0.008 264)",
+          "oklch(62% 0.007 264)",
+          "oklch(75% 0.006 264)",
+          "oklch(86% 0.004 264)",
+          "oklch(95% 0.002 264)"
+        ]
+      },
+      "chalk-ink": {
+        "role": "neutral",
+        "displayName": "Chalk Ink",
+        "canonical": "#f0f1f5",
+        "tonalRamp": [
+          "oklch(20% 0.006 264)",
+          "oklch(32% 0.006 264)",
+          "oklch(46% 0.006 264)",
+          "oklch(60% 0.006 264)",
+          "oklch(74% 0.006 264)",
+          "oklch(86% 0.005 264)",
+          "oklch(92% 0.005 264)",
+          "oklch(96% 0.004 264)"
+        ]
+      },
+      "ink-on-chalk": {
+        "role": "neutral",
+        "displayName": "Ink on Chalk",
+        "canonical": "#141416",
+        "tonalRamp": [
+          "oklch(16% 0.005 264)",
+          "oklch(26% 0.005 264)",
+          "oklch(38% 0.005 264)",
+          "oklch(50% 0.005 264)",
+          "oklch(64% 0.005 264)",
+          "oklch(77% 0.004 264)",
+          "oklch(88% 0.003 264)",
+          "oklch(96% 0.002 264)"
+        ]
+      },
+      "warm-washi": {
+        "role": "neutral",
+        "displayName": "Warm Washi",
+        "canonical": "#f3f1ec",
+        "tonalRamp": [
+          "oklch(22% 0.010 85)",
+          "oklch(34% 0.010 85)",
+          "oklch(48% 0.010 85)",
+          "oklch(62% 0.010 85)",
+          "oklch(76% 0.009 85)",
+          "oklch(86% 0.008 85)",
+          "oklch(93% 0.007 85)",
+          "oklch(96% 0.006 85)"
+        ]
+      },
+      "ivory-paper": {
+        "role": "neutral",
+        "displayName": "Ivory Paper",
+        "canonical": "#fdfcf9",
+        "tonalRamp": [
+          "oklch(22% 0.008 85)",
+          "oklch(35% 0.008 85)",
+          "oklch(50% 0.008 85)",
+          "oklch(64% 0.007 85)",
+          "oklch(78% 0.007 85)",
+          "oklch(89% 0.006 85)",
+          "oklch(95% 0.005 85)",
+          "oklch(99% 0.004 85)"
+        ]
+      },
+      "pure-sheet": {
+        "role": "neutral",
+        "displayName": "Pure Sheet",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(20% 0 0)",
+          "oklch(34% 0 0)",
+          "oklch(48% 0 0)",
+          "oklch(62% 0 0)",
+          "oklch(76% 0 0)",
+          "oklch(88% 0 0)",
+          "oklch(95% 0 0)",
+          "oklch(100% 0 0)"
+        ]
+      },
+      "espresso-ink": {
+        "role": "neutral",
+        "displayName": "Espresso Ink",
+        "canonical": "#23211c",
+        "tonalRamp": [
+          "oklch(18% 0.010 80)",
+          "oklch(25% 0.011 80)",
+          "oklch(38% 0.010 80)",
+          "oklch(52% 0.009 80)",
+          "oklch(66% 0.008 80)",
+          "oklch(79% 0.007 80)",
+          "oklch(89% 0.006 80)",
+          "oklch(96% 0.004 80)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Editor note title input (17px), editor H1 (19px), dialog and calendar headings (16px), and settings stat counters (20px)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Topbar brand title (15px), paper-wall card titles (14px), empty-state headings, and confirmation titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Global compact developer UI chrome (13px / 1.45); steps up to 14px / 1.7 inside Tiptap Markdown prose."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Task badges, metadata chips, Kanban lane counts, timestamps, and calendar weekday headers with tabular-nums."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Keyboard shortcut hints, WebDAV snapshot rows, workspace paths, and Markdown fenced code blocks."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-card-dark",
+        "value": "0 12px 26px -8px rgba(0, 0, 0, 0.5)",
+        "purpose": "Hover lift shadow for unpinned note cards in dark mode."
+      },
+      {
+        "name": "shadow-card-light",
+        "value": "0 12px 24px -10px rgba(60, 48, 20, 0.22), 0 1px 2px rgba(60, 48, 20, 0.06)",
+        "purpose": "Warm-umber hover lift shadow for unpinned note cards in light mode."
+      },
+      {
+        "name": "shadow-pop-dark",
+        "value": "0 18px 44px -10px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.07)",
+        "purpose": "Floating separation for modals, editor paper, popovers, toasts, and update banners in dark mode."
+      },
+      {
+        "name": "shadow-pop-light",
+        "value": "0 18px 40px -12px rgba(60, 48, 20, 0.28), 0 0 0 0.5px rgba(46, 42, 34, 0.1)",
+        "purpose": "Warm floating separation for modals, popovers, and toasts in light mode."
+      },
+      {
+        "name": "shadow-pinned",
+        "value": "drop-shadow(0 2px 10px rgba(0, 0, 0, 0.22))",
+        "purpose": "Clip-path-safe resting shadow on pinned dog-ear note wrappers (hovers to 0 12px 22px 0.44)."
+      },
+      {
+        "name": "shadow-sheet-seam",
+        "value": "inset 12px 0 18px -14px rgba(0, 0, 0, 0.38)",
+        "purpose": "Subtle inner crease where the docked task sheet joins the editor paper."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Primary deceleration curve for view slides, card FLIP reordering, task sheet expansion, and hover lifts."
+      },
+      {
+        "name": "ease-snappy",
+        "value": "cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "Crisp micro-interaction curve for hover tints, border transitions, press feedback, and exits."
+      },
+      {
+        "name": "ease-spring",
+        "value": "cubic-bezier(0.32, 1.15, 0.56, 1)",
+        "purpose": "Playful yet controlled overshoot for sliding tab indicators, switches, popovers, toasts, and count bumps."
+      },
+      {
+        "name": "dur-micro",
+        "value": "120ms",
+        "purpose": "Hover, active press scale, and micro-control feedback."
+      },
+      {
+        "name": "dur-fast",
+        "value": "180ms",
+        "purpose": "Popover reveals, presence exits, focus rings, and dog-ear fold transitions."
+      },
+      {
+        "name": "dur-med",
+        "value": "260ms",
+        "purpose": "View transitions, WAAPI FLIP card reordering, and modal entries."
+      },
+      {
+        "name": "dur-sheet",
+        "value": "300ms",
+        "purpose": "Slide-out editor task sheet open/close choreography."
+      }
+    ],
+    "breakpoints": [
+      { "name": "narrow-pane", "value": "480px" },
+      { "name": "compact-calendar", "value": "520px" },
+      { "name": "dialog-compact", "value": "640px" },
+      { "name": "single-col-form", "value": "720px" },
+      { "name": "sheet-overlay", "value": "820px" },
+      { "name": "sheet-tight", "value": "1020px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "High-contrast monochrome primary CTA for creating notes, saving, and dispatching tasks.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><path d=\"M12 5v14M5 12h14\"/></svg><span>新建便签</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 13px; border-radius: 10px; border: 1px solid transparent; background: var(--primary, #f0f1f5); color: var(--on-primary, #141416); font-family: var(--font, 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), transform 120ms cubic-bezier(0.2, 0, 0, 1); } .ds-btn-primary:hover { background: color-mix(in srgb, var(--primary, #f0f1f5) 88%, var(--bg, #1e1f22)); } .ds-btn-primary:active { transform: scale(0.97); } .ds-btn-primary:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #4d6bfe) 70%, transparent); outline-offset: 1px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Quiet hairline-bordered button for auxiliary actions like cancel, backup, or secondary toolbar tools.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\">导出备份</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--border-2, rgba(255, 255, 255, 0.13)); background: transparent; color: var(--label-1, #f0f1f5); font-family: var(--font, 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif); font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), border-color 120ms cubic-bezier(0.2, 0, 0, 1), transform 120ms cubic-bezier(0.2, 0, 0, 1); } .ds-btn-secondary:hover { background: var(--hover, rgba(255, 255, 255, 0.06)); border-color: var(--border-3, rgba(255, 255, 255, 0.22)); } .ds-btn-secondary:active { transform: scale(0.97); } .ds-btn-secondary:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #4d6bfe) 70%, transparent); outline-offset: 1px; }"
+    },
+    {
+      "name": "Danger Solid Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Reserved strictly for irreversible confirmation dialogs such as permanent note deletion or backup overwrite.",
+      "html": "<button type=\"button\" class=\"ds-btn-danger\">确认删除</button>",
+      "css": ".ds-btn-danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 9px; border: 1px solid transparent; background: var(--danger, #ef4444); color: #ffffff; font-family: var(--font, 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), transform 120ms cubic-bezier(0.2, 0, 0, 1); } .ds-btn-danger:hover { background: color-mix(in srgb, var(--danger, #ef4444) 86%, #000000); } .ds-btn-danger:active { transform: scale(0.97); } .ds-btn-danger:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #4d6bfe) 70%, transparent); outline-offset: 1px; }"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Toolbar search input with translucent field plate, Cobalt Focus halo, inline shortcut hint, and smooth focus expansion.",
+      "html": "<label class=\"ds-search\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input type=\"search\" placeholder=\"搜索便签…\" /><kbd>/</kbd></label>",
+      "css": ".ds-search { display: inline-flex; align-items: center; width: 220px; height: 30px; border-radius: 9px; border: 1px solid var(--border-2, rgba(255, 255, 255, 0.13)); background: var(--field, rgba(255, 255, 255, 0.045)); color: var(--label-1, #f0f1f5); font-family: var(--font, 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif); font-size: 13px; transition: border-color 120ms cubic-bezier(0.2, 0, 0, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-search:hover { border-color: var(--border-3, rgba(255, 255, 255, 0.22)); } .ds-search:focus-within { width: 256px; border-color: color-mix(in srgb, var(--accent, #4d6bfe) 70%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #4d6bfe) 16%, transparent); } .ds-search svg { margin-left: 9px; color: var(--label-3, rgba(240, 241, 245, 0.46)); flex: none; } .ds-search input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; outline: none; color: inherit; font: inherit; padding: 0 6px 0 7px; } .ds-search input::placeholder { color: var(--label-4, rgba(240, 241, 245, 0.32)); } .ds-search kbd { margin-right: 7px; padding: 0 5px; border-radius: 5px; border: 1px solid var(--border-2, rgba(255, 255, 255, 0.13)); color: var(--label-4, rgba(240, 241, 245, 0.32)); font: 11px/16px var(--mono, ui-monospace, monospace); }"
+    },
+    {
+      "name": "Segmented View Tabs",
+      "kind": "nav",
+      "refersTo": "tab-bar",
+      "description": "Primary view switcher (纸卡墙 / 看板 / 日历) featuring a raised spring-animated sliding pill indicator.",
+      "html": "<div class=\"ds-tabs\" role=\"tablist\"><span class=\"ds-tab-ind\" aria-hidden=\"true\"></span><button type=\"button\" class=\"ds-tab\" role=\"tab\" aria-selected=\"false\">纸卡墙</button><button type=\"button\" class=\"ds-tab\" role=\"tab\" aria-selected=\"true\">看板</button><button type=\"button\" class=\"ds-tab\" role=\"tab\" aria-selected=\"false\">日历</button></div>",
+      "css": ".ds-tabs { --tab-w: 78px; position: relative; display: inline-grid; grid-auto-flow: column; grid-auto-columns: var(--tab-w); padding: 2px; border-radius: 10px; background: var(--lane, rgba(240, 241, 245, 0.028)); border: 1px solid var(--border-1, rgba(255, 255, 255, 0.075)); font-family: var(--font, 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif); font-size: 13px; } .ds-tab-ind { position: absolute; top: 2px; bottom: 2px; left: 2px; width: var(--tab-w); border-radius: 8px; background: var(--raised, #2d2f34); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 0 0 0.5px var(--border-1, rgba(255, 255, 255, 0.075)); transform: translateX(var(--tab-w)); transition: transform 260ms cubic-bezier(0.32, 1.15, 0.56, 1); } .ds-tab { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; height: 28px; border: 0; background: none; border-radius: 8px; color: var(--label-3, rgba(240, 241, 245, 0.46)); font: inherit; font-weight: 500; cursor: pointer; transition: color 180ms cubic-bezier(0.2, 0, 0, 1); } .ds-tab:hover { color: var(--label-2, rgba(240, 241, 245, 0.72)); } .ds-tab[aria-selected='true'] { color: var(--label-1, #f0f1f5); font-weight: 600; } .ds-tab:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #4d6bfe) 70%, transparent); outline-offset: -1px; }"
+    },
+    {
+      "name": "Status Badges & Metadata Chips",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Compact task status badges and interactive workspace/schedule chips using subtle color-mix semantic tints.",
+      "html": "<div class=\"ds-chip-row\"><span class=\"ds-badge ds-badge-running\"><span class=\"ds-dot\"></span>进行中</span><span class=\"ds-badge ds-badge-done\">已完成</span><button type=\"button\" class=\"ds-chip ds-chip-on\">每天 09:00</button><button type=\"button\" class=\"ds-chip ds-chip-soon\">明天截止</button></div>",
+      "css": ".ds-chip-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: var(--font, 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif); } .ds-badge { display: inline-flex; align-items: center; gap: 4px; height: 17px; padding: 0 6px; border-radius: 9px; font-size: 10.5px; font-weight: 600; white-space: nowrap; } .ds-badge-running { color: var(--business, #3b82f6); background: color-mix(in srgb, var(--business, #3b82f6) 14%, transparent); } .ds-badge-done { color: var(--success, #22c55e); background: color-mix(in srgb, var(--success, #22c55e) 13%, transparent); } .ds-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; } .ds-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; border: 0.5px solid var(--border-2, rgba(255, 255, 255, 0.13)); background: color-mix(in srgb, var(--card, #26272b) 60%, transparent); color: var(--label-2, rgba(240, 241, 245, 0.72)); font-size: 11px; cursor: pointer; transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), border-color 120ms cubic-bezier(0.2, 0, 0, 1); } .ds-chip-on { color: var(--success, #22c55e); border-color: color-mix(in srgb, var(--success, #22c55e) 40%, transparent); } .ds-chip-soon { color: var(--warn, #f59e0b); border-color: color-mix(in srgb, var(--warn, #f59e0b) 40%, transparent); } .ds-chip:hover { background: var(--hover, rgba(255, 255, 255, 0.06)); border-color: var(--border-3, rgba(255, 255, 255, 0.22)); } .ds-chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #4d6bfe) 70%, transparent); outline-offset: 1px; }"
+    },
+    {
+      "name": "Pinned Sticky Note Card",
+      "kind": "card",
+      "refersTo": "note-card",
+      "description": "Signature neutral paper card with 327° corner glow, clipped dog-ear fold for pinned notes, and hover lift.",
+      "html": "<div class=\"ds-card-wrap\"><article class=\"ds-card\" tabindex=\"0\"><div class=\"ds-card-head\"><h3 class=\"ds-card-title\">梳理发版前 E2E 门禁清单</h3><span class=\"ds-card-badge\">待办</span></div><p class=\"ds-card-snippet\">核对双清单版本号同步、dist/app.html 离线 CSP 扫描与 Windows 原子写重试测试。</p><footer class=\"ds-card-foot\"><span>agy-plugin-notes</span><span>刚刚</span></footer></article><button type=\"button\" class=\"ds-pin\" aria-label=\"取消置顶\" aria-pressed=\"true\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 22 22\"><defs><linearGradient id=\"dsPinGrad\" x1=\"0\" y1=\"1\" x2=\"1\" y2=\"0\"><stop offset=\"0\" stop-color=\"#000\" stop-opacity=\"0.22\"/><stop offset=\"0.55\" stop-color=\"#fff\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#fff\" stop-opacity=\"0.35\"/></linearGradient></defs><path d=\"M0 0 L0 22 L22 22 Z\" fill=\"#e3b341\"/><path d=\"M0 0 L0 22 L22 22 Z\" fill=\"url(#dsPinGrad)\"/></svg></button></div>",
+      "css": ".ds-card-wrap { --ring: #e3b341; position: relative; width: 256px; border-radius: 18px; filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.22)); transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), filter 260ms cubic-bezier(0.22, 1, 0.36, 1); font-family: var(--font, 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif); } .ds-card-wrap:hover { transform: translateY(-2px); filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.44)); } .ds-card { display: flex; flex-direction: column; gap: 8px; min-height: 150px; padding: 10px 11px 8px 13px; border-radius: 18px 0 18px 18px; background-color: var(--card, #26272b); background-image: linear-gradient(327deg, color-mix(in srgb, var(--ring) 30%, transparent), transparent 32%); border: 0.5px solid var(--border-1, rgba(255, 255, 255, 0.075)); clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%); color: var(--label-1, #f0f1f5); cursor: pointer; } .ds-card:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent, #4d6bfe) 70%, transparent); outline-offset: 2px; } .ds-card-head { display: flex; align-items: center; gap: 6px; padding-right: 18px; } .ds-card-title { flex: 1; margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .ds-card-badge { height: 17px; padding: 0 6px; border-radius: 9px; background: var(--hover, rgba(255, 255, 255, 0.06)); color: var(--label-1, #f0f1f5); font-size: 10.5px; font-weight: 600; line-height: 17px; } .ds-card-snippet { margin: 0; color: var(--label-2, rgba(240, 241, 245, 0.72)); font-size: 12.5px; line-height: 1.55; } .ds-card-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; color: var(--label-3, rgba(240, 241, 245, 0.46)); font-size: 11.5px; } .ds-pin { position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 0; border: 0; background: none; cursor: pointer; }"
+    },
+    {
+      "name": "Editor Paper & Hanging Color Ribbons",
+      "kind": "custom",
+      "refersTo": "dialog-surface",
+      "description": "Signature modal paper sheet with six bottom-edge hanging bookmark ribbons for note color selection and an attached task sheet seam.",
+      "html": "<div class=\"ds-editor-stage\"><div class=\"ds-editor-paper\"><div class=\"ds-editor-title\">自动化巡检脚本设计</div><div class=\"ds-editor-body\">编辑停顿约 1 秒自动保存，按 Ctrl+Enter 保存并关闭。</div><div class=\"ds-ribbons\"><button type=\"button\" class=\"ds-ribbon ds-r-y\" aria-pressed=\"true\" aria-label=\"黄\"></button><button type=\"button\" class=\"ds-ribbon ds-r-b\" aria-label=\"蓝\"></button><button type=\"button\" class=\"ds-ribbon ds-r-g\" aria-label=\"绿\"></button><button type=\"button\" class=\"ds-ribbon ds-r-p\" aria-label=\"粉\"></button><button type=\"button\" class=\"ds-ribbon ds-r-u\" aria-label=\"紫\"></button><button type=\"button\" class=\"ds-ribbon ds-r-k\" aria-label=\"灰\"></button></div></div><aside class=\"ds-task-sheet\"><div class=\"ds-sheet-head\">任务附表</div><div class=\"ds-sheet-row\"><span>状态</span><strong>待办</strong></div><div class=\"ds-sheet-row\"><span>工作区</span><strong>agy-plugin-notes</strong></div></aside></div>",
+      "css": ".ds-editor-stage { display: inline-flex; align-items: stretch; padding-bottom: 18px; font-family: var(--font, 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif); } .ds-editor-paper { position: relative; width: 240px; padding: 14px; border-radius: 16px 0 0 16px; border: 1px solid var(--border-2, rgba(255, 255, 255, 0.13)); border-right-color: var(--border-1, rgba(255, 255, 255, 0.075)); background-color: var(--card, #26272b); background-image: linear-gradient(327deg, color-mix(in srgb, #e3b341 14%, transparent), transparent 28%); color: var(--label-1, #f0f1f5); box-shadow: var(--shadow-pop, 0 18px 44px -10px rgba(0, 0, 0, 0.6)); } .ds-editor-title { font-size: 16px; font-weight: 600; margin-bottom: 8px; } .ds-editor-body { font-size: 13px; line-height: 1.6; color: var(--label-2, rgba(240, 241, 245, 0.72)); } .ds-ribbons { position: absolute; left: 16px; top: calc(100% + 1px); display: flex; gap: 3px; } .ds-ribbon { width: 20px; height: 10px; border: 0; border-radius: 0 0 6px 6px; opacity: 0.78; cursor: pointer; transition: height 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 120ms cubic-bezier(0.2, 0, 0, 1); } .ds-ribbon:hover, .ds-ribbon[aria-pressed='true'] { height: 16px; opacity: 1; } .ds-r-y { background: #fff1a6; } .ds-r-b { background: #bbd8f7; } .ds-r-g { background: #c3e6b0; } .ds-r-p { background: #f9c6d6; } .ds-r-u { background: #d9c6f5; } .ds-r-k { background: #e2e2e2; } .ds-task-sheet { width: 152px; padding: 14px; border-radius: 0 16px 16px 0; border: 1px solid var(--border-2, rgba(255, 255, 255, 0.13)); border-left: 0; background: color-mix(in srgb, var(--bg, #1e1f22) 42%, var(--card, #26272b)); color: var(--label-1, #f0f1f5); box-shadow: inset 12px 0 18px -14px rgba(0, 0, 0, 0.38); } .ds-sheet-head { font-size: 12.5px; font-weight: 650; color: var(--label-2, rgba(240, 241, 245, 0.72)); margin-bottom: 10px; } .ds-sheet-row { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--label-3, rgba(240, 241, 245, 0.46)); margin-bottom: 6px; } .ds-sheet-row strong { color: var(--label-1, #f0f1f5); font-weight: 500; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Engineer's Desk Pad",
+    "overview": "智能便签 (`agy-plugin-notes`) lives side by side with active AI coding sessions inside Google Antigravity, serving both a ~400px right-side auxiliary pane and a full-screen workspace board. Its visual system pairs the calm precision of a developer IDE with the quiet warmth of physical stationery: neutral dark graphite or warm washi paper surfaces carry 0.5px hairline dividers, while paper-inspired details—dog-ear folded corners on pinned notes, a 327° tinted glow in the lower-right corner of each card, hanging color bookmark ribbons beneath the editor sheet, and a seamlessly docked slide-out task sheet—signal state without cluttering daily scanning.\n\nControls stay restrained and micro-tactile so rapid capture and Kanban triage feel effortless rather than theatrical. Routine buttons, inputs, and segmented tabs rely on quiet contrast, crisp 120–180ms state feedback, subtle press compression (`scale(0.92)`–`scale(0.97)`), and spring-driven sliding indicators, reserving expressive craft strictly for the stationery motifs and card spatial continuity (WAAPI FLIP reordering).\n\nThe system explicitly rejects full-bleed saturated candy-colored sticky blocks, heavy permanent drop shadows, neon glow effects, and marketing-style decorative chrome. Every color wash, badge, and confirmation earns its space by conveying note identity, execution status, or irreversible action risk.",
+    "keyCharacteristics": [
+      "Dual-theme parity: Cool graphite dark mode (#1e1f22) by default and warm washi paper light mode (#f3f1ec) synced automatically with the Antigravity host.",
+      "Tinted corner identity, never saturated slabs: Note color appears as a subtle 327° corner glow on neutral cards, a folded dog-ear pin flap, and slim hanging bookmark ribbons.",
+      "Flat-by-default elevation: Resting surfaces separate via tonal steps and 0.5px borders; shadows activate on hover lift, pinned fold marks, and floating layers.",
+      "Dual-surface discipline: Layouts scale smoothly from ~400px narrow side panes to multi-column Kanban and 42-cell Calendar views without horizontal breakage.",
+      "Offline CSP self-containment: Zero external fonts, CDN stylesheets, or remote assets; native CJK-first system sans and monospace stacks render identically offline."
+    ],
+    "rules": [
+      {
+        "name": "The Neutral Paper, Tinted Corner Rule",
+        "body": "Note cards never render as solid colored blocks. The card body always stays neutral (--card); note color enters only via a 327deg gradient glow (30% dark / 36% light fading to transparent by 32%), the folded dog-ear flap, or 20–22px swatch chips and bookmark ribbons.",
+        "section": "colors"
+      },
+      {
+        "name": "The Monochrome CTA Rule",
+        "body": "Primary submit and create buttons use the inverted ink-on-paper pair (--primary / --on-primary) rather than Cobalt Focus or Note Amber, keeping Cobalt Focus unambiguous for keyboard focus, active selection, and links.",
+        "section": "colors"
+      },
+      {
+        "name": "The Warm Light Shadow & Border Rule",
+        "body": "Light mode never uses pure #000000 alpha borders or cold gray shadows; dividers use warm espresso ink (rgba(46, 42, 34, ...)) and shadows use warm umber (rgba(60, 48, 20, ...)) to preserve the feel of physical paper on a warm washi desk.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Alignment Rule",
+        "body": "Every numeric counter, calendar date, elapsed run timer, version pill, and image resize HUD applies font-variant-numeric: tabular-nums so live updates and multi-row lists never jitter horizontally.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tight Chrome, Roomy Prose Rule",
+        "body": "Workspace chrome stays compact at 13px (1.45 line-height) to maximize visible cards in the 400px auxiliary pane, while rich note writing inside .neProse steps up to 14px (1.7 line-height) for comfortable reading.",
+        "section": "typography"
+      },
+      {
+        "name": "The 400px Parity Rule",
+        "body": "Every toolbar action, filter popover, editor dialog, and task sheet must remain reachable without horizontal overflow or clipped buttons at 400px viewport width; controls wrap or convert to overlay drawers before shrinking touch/click targets below 24px.",
+        "section": "layout"
+      },
+      {
+        "name": "The Flat-By-Default Rule",
+        "body": "Resting note cards, Kanban lanes, calendar cells, and form controls carry zero ambient shadow. Shadows appear only on interactive lift, clipped pinned notes, or floating overlay layers.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Clipped-Shadow Rule",
+        "body": "Because pinned cards clip their top-right corner via clip-path: polygon(...), pinned cards suppress .card box-shadow and delegate depth to wrapper filter: drop-shadow(...) so no ghost square corner ever bleeds behind the dog-ear fold.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep note cards on neutral --card surfaces and express note color strictly through the 327deg --ring corner glow, dog-ear fold, and 20–22px swatch/ribbon accents.",
+      "Do pair every dark-mode color or shadow addition with a warm-ink light-mode equivalent under :root[data-theme='light'] (using warm umber rgba(46, 42, 34, ...) / rgba(60, 48, 20, ...) alphas).",
+      "Do verify layouts at both ~400px auxiliary side-pane width and wide full-screen viewports, ensuring touch/keyboard reachability (:focus-within reveals, @media (hover: none) fallbacks, forced-colors: active outlines).",
+      "Do gate every new animation and transition with @media (prefers-reduced-motion: reduce), replacing continuous motion (like the running card sheen) with a calm static visual cue.",
+      "Do use font-variant-numeric: tabular-nums on counts, dates, timers, and version badges, and preserve explicit confirmation dialogs (.btn.dangerSolid / .dangerNote) before destructive or overwriting actions."
+    ],
+    "donts": [
+      "Don't paint entire sticky note cards with saturated pastel fills, neon borders, or heavy permanent resting shadows—cards stay flat and neutral at rest.",
+      "Don't introduce external font imports, CDN stylesheets, remote images, or direct client-side fetch calls; the app runs inside an offline default-src 'none' CSP sandbox.",
+      "Don't use Cobalt Focus (--accent) as the fill for routine primary buttons; keep primary buttons in high-contrast monochrome ink (--primary / --on-primary) so Cobalt Focus cleanly denotes focus, active filters, and links.",
+      "Don't add persistent explanatory paragraphs, slogans, or helper blurbs below sections; rely on hierarchy, concise Chinese labels, and infoTip tooltips only when supplementary context is truly required.",
+      "Don't apply box-shadow directly to clipped pinned cards (.cardWrap[data-pinned='true'] .card), which breaks at the diagonal dog-ear cut; always shadow the outer wrapper via filter: drop-shadow(...)."
+    ]
+  }
+}

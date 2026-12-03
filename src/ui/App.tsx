@@ -1,0 +1,910 @@
+import type { NoteColor, NoteRecord, TaskStatus } from '../shared/types';
+import { PLUGIN_DISPLAY_NAME } from '../shared/constants';
+import {
+  PROJECT_FILTER_ALL,
+  PROJECT_FILTER_NONE,
+  buildProjectFilterOptions,
+  matchesProjectFilter,
+  resolveWorkspaceFilterInput,
+} from '../shared/project-filter';
+import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Columns3,
+  Folder,
+  HelpCircle,
+  LayoutGrid,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import logoUrl from '../../assets/logo.svg';
+import { folderNameOf, matchesQuery } from './components/format';
+import { prefersReducedMotion, useCountBump, useDialogFocus, useDismiss, useNow, usePresence } from './components/motion';
+import { COLOR_META } from './components/tokens';
+import { UpdateBanner } from './components/UpdateBanner';
+import { hasPendingUpdateNotice } from './components/updateFormat';
+import { errorText, useBoard } from './components/useBoard';
+import { EditorPageDialog, type NotesEditorBridge } from './editor/EditorPageDialog';
+import { bridge } from './mcp-bridge';
+import { CalendarView } from './views/CalendarView';
+import { KanbanView, type KanbanHandlers } from './views/KanbanView';
+import { PaperWallView } from './views/PaperWallView';
+import { SettingsDialog } from './views/SettingsDialog';
+
+type View = 'wall' | 'kanban' | 'calendar';
+
+interface EditorState {
+  open: boolean;
+  mode: 'create' | 'edit';
+  note: NoteRecord | null;
+  draft?: {
+    title?: string;
+    text?: string;
+    color?: NoteColor;
+    taskOn?: boolean;
+    taskStatus?: TaskStatus;
+    taskSheetOpen?: boolean;
+    workspace?: string;
+  };
+}
+
+const VIEW_TABS: ReadonlyArray<{ id: View; label: string; Icon: typeof LayoutGrid }> = [
+  { id: 'wall', label: '纸卡墙', Icon: LayoutGrid },
+  { id: 'kanban', label: '看板', Icon: Columns3 },
+  { id: 'calendar', label: '日历', Icon: Calendar },
+];
+
+const SHORTCUTS: ReadonlyArray<[string, string]> = [
+  ['全局搜索（便签板）', 'Ctrl+K / /'],
+  ['保存（不关闭）', 'Ctrl+S'],
+  ['保存并关闭', 'Ctrl+Enter'],
+  ['编辑停顿 ~1 秒', '自动保存'],
+  ['插入/编辑链接（编辑）', 'Ctrl+K'],
+  ['关闭浮层', 'Esc'],
+];
+
+const sortNotes = (list: NoteRecord[]) =>
+  [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+
+function DeleteConfirm({ note, onCancel, onConfirm }: { note: NoteRecord | null; onCancel(): void; onConfirm(): void }) {
+  const { mounted, state } = usePresence(Boolean(note), 180);
+  const lastNoteRef = useRef<NoteRecord | null>(null);
+  if (note) lastNoteRef.current = note;
+  const displayNote = note ?? lastNoteRef.current;
+
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, Boolean(note));
+
+  const downOnBackdrop = useRef(false);
+  useEffect(() => {
+    if (!note) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [note, onCancel]);
+
+  if (!mounted || !displayNote) return null;
+  return (
+    <div
+      className="overlay"
+      style={{ zIndex: 350 }}
+      data-state={state}
+      role="alertdialog"
+      aria-modal="true"
+      aria-label="确认删除便签"
+      onPointerDown={(e) => {
+        downOnBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (downOnBackdrop.current && e.target === e.currentTarget) onCancel();
+        downOnBackdrop.current = false;
+      }}
+    >
+      <div ref={dialogRef} className="dialog" style={{ width: 'min(380px, 100%)' }} onClick={(e) => e.stopPropagation()}>
+        <header className="dialogHead">
+          <h2>删除便签</h2>
+          <div className="spacer" />
+          <button type="button" className="iconBtn" aria-label="取消" onClick={onCancel}>
+            <X size={16} />
+          </button>
+        </header>
+        <div className="dialogBody" style={{ paddingTop: 12 }}>
+          <div className="dangerNote">
+            <AlertTriangle size={15} style={{ flex: 'none', marginTop: 1 }} />
+            <span>删除后无法恢复，确定永久删除「{displayNote.title || '无标题'}」？</span>
+          </div>
+        </div>
+        <footer className="dialogFoot">
+          <div className="spacer" />
+          <button type="button" className="btn" autoFocus onClick={onCancel}>
+            取消
+          </button>
+          <button type="button" className="btn dangerSolid" onClick={onConfirm}>
+            确认删除
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const { state, api } = useBoard();
+  const [view, setView] = useState<View>('wall');
+  const [visited, setVisited] = useState<Record<View, boolean>>({ wall: true, kanban: false, calendar: false });
+  const [viewDir, setViewDir] = useState<'forward' | 'backward' | 'none'>('none');
+  const wallLayerRef = useRef<HTMLDivElement | null>(null);
+  const kanbanLayerRef = useRef<HTMLDivElement | null>(null);
+  const calLayerRef = useRef<HTMLDivElement | null>(null);
+  const viewAnimRef = useRef<Animation | null>(null);
+  const [query, setQuery] = useState('');
+  const [colors, setColors] = useState<NoteColor[]>([]);
+  const [projectFilter, setProjectFilter] = useState<string>(PROJECT_FILTER_ALL);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'webdav' | 'about'>('general');
+  const [settingsExpandNotes, setSettingsExpandNotes] = useState(false);
+  const [ackedUpdateVersion, setAckedUpdateVersion] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<NoteRecord | null>(null);
+  const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err'; key: number } | null>(null);
+  const [pendingNoteId, setPendingNoteId] = useState<string | null>(null);
+  const [pendingWorkspace, setPendingWorkspace] = useState<string | null>(null);
+  const [editor, setEditor] = useState<EditorState>({ open: false, mode: 'create', note: null });
+
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const projectFilterRef = useDismiss<HTMLDivElement>(projectOpen, () => setProjectOpen(false));
+  const helpRef = useDismiss<HTMLDivElement>(helpOpen, () => setHelpOpen(false));
+  const toastTimer = useRef(0);
+  const toastSeq = useRef(0);
+  const lastToastRef = useRef<{ text: string; tone: 'ok' | 'err'; key: number } | null>(null);
+  const lastErrorRef = useRef<string | null>(null);
+
+  if (toast) lastToastRef.current = toast;
+  if (state.error) lastErrorRef.current = state.error;
+
+  const projectPresence = usePresence(projectOpen, 160);
+  const helpPresence = usePresence(helpOpen, 160);
+  const toastPresence = usePresence(Boolean(toast), 180);
+  const bannerPresence = usePresence(Boolean(state.error), 200);
+
+  const switchView = useCallback(
+    (next: View) => {
+      if (next === view) return;
+      const curIdx = VIEW_TABS.findIndex((t) => t.id === view);
+      const nextIdx = VIEW_TABS.findIndex((t) => t.id === next);
+      setViewDir(nextIdx > curIdx ? 'forward' : 'backward');
+      setVisited((v) => (v[next] ? v : { ...v, [next]: true }));
+      setView(next);
+    },
+    [view],
+  );
+
+  useLayoutEffect(() => {
+    viewAnimRef.current?.cancel();
+    viewAnimRef.current = null;
+    if (viewDir === 'none' || prefersReducedMotion()) return;
+    const el = view === 'wall' ? wallLayerRef.current : view === 'kanban' ? kanbanLayerRef.current : calLayerRef.current;
+    if (!el) return;
+    const dx = viewDir === 'forward' ? 12 : -12;
+    el.style.willChange = 'transform, opacity';
+    const anim = el.animate(
+      [
+        { opacity: 0, transform: `translate3d(${dx}px, 0, 0)` },
+        { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+      ],
+      { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+    const clear = () => {
+      el.style.willChange = '';
+    };
+    anim.onfinish = clear;
+    anim.oncancel = clear;
+    viewAnimRef.current = anim;
+    return () => {
+      anim.cancel();
+      clear();
+      viewAnimRef.current = null;
+    };
+  }, [view, viewDir]);
+
+  const showToast = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
+    window.clearTimeout(toastTimer.current);
+    toastSeq.current += 1;
+    setToast({ text, tone, key: toastSeq.current });
+    toastTimer.current = window.setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  const hasPendingUpdate = useMemo(() => hasPendingUpdateNotice(state.updateNotice), [state.updateNotice]);
+  const prevInstallStatusRef = useRef(state.updateInstall.status);
+  useEffect(() => {
+    const prev = prevInstallStatusRef.current;
+    const cur = state.updateInstall.status;
+    prevInstallStatusRef.current = cur;
+    if (prev !== 'completed' && cur === 'completed' && state.settings.autoInstallUpdates && state.updateInstall.version) {
+      showToast(`已自动更新至 v${state.updateInstall.version}，重启或重载插件后生效`);
+    }
+  }, [state.updateInstall.status, state.updateInstall.version, state.settings.autoInstallUpdates, showToast]);
+
+  // Tick every 1s only while a task is actively running; pass 60s-quantized minuteNow to static views.
+  const hasRunning = useMemo(() => state.notes.some((n) => !n.archived && n.lane?.status === 'running'), [state.notes]);
+  const now = useNow(hasRunning ? 1000 : 60_000);
+  const minuteNow = Math.floor(now / 60_000) * 60_000;
+
+  const projectFilterData = useMemo(
+    () =>
+      buildProjectFilterOptions(
+        state.projects,
+        state.notes,
+        view === 'kanban' ? (n) => !n.archived && Boolean(n.lane) : (n) => !n.archived,
+      ),
+    [state.projects, state.notes, view],
+  );
+
+  const hasAnyUnbound = useMemo(
+    () => state.notes.some((n) => !n.workspace?.trim() && !n.projectId?.trim()),
+    [state.notes],
+  );
+
+  const activeProjectOption = useMemo(
+    () => projectFilterData.options.find((o) => o.value === projectFilter) ?? null,
+    [projectFilterData.options, projectFilter],
+  );
+
+  const activeProjectLabel = useMemo(() => {
+    if (!projectFilter) return '全部项目';
+    if (projectFilter === PROJECT_FILTER_NONE) return '未关联项目';
+    return activeProjectOption?.label ?? (folderNameOf(projectFilter) || projectFilter);
+  }, [projectFilter, activeProjectOption]);
+
+  // Sync host launch arguments (`open_notes_board` or `?view=...`).
+  useEffect(() => {
+    return bridge.onLaunch((args) => {
+      if (args.view) switchView(args.view);
+      else if (args.lane) switchView('kanban');
+      if (typeof args.search === 'string') setQuery(args.search);
+      if (typeof args.workspace === 'string') setPendingWorkspace(args.workspace);
+      if (args.noteId) setPendingNoteId(args.noteId);
+    });
+  }, [switchView]);
+
+  useEffect(() => {
+    if (pendingWorkspace === null || state.loading) return;
+    setProjectFilter(resolveWorkspaceFilterInput(pendingWorkspace, projectFilterData.options));
+    setPendingWorkspace(null);
+  }, [pendingWorkspace, state.loading, projectFilterData.options]);
+
+  useEffect(() => {
+    if (!pendingNoteId || state.loading) return;
+    const target = state.notes.find((n) => n.id === pendingNoteId);
+    setPendingNoteId(null);
+    if (target) setEditor({ open: true, mode: 'edit', note: target });
+  }, [pendingNoteId, state.loading, state.notes]);
+
+  // Global search shortcuts: `/` (outside inputs) and `Ctrl/Cmd+K`.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (editor.open || settingsOpen || deleteTarget) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (e.key === '/') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && !(e.target as HTMLElement | null)?.isContentEditable) {
+          e.preventDefault();
+          searchRef.current?.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editor.open, settingsOpen, deleteTarget]);
+
+  const filteredNotes = useMemo(() => {
+    const list = state.notes.filter((n) => {
+      if (colors.length && !colors.includes(n.color)) return false;
+      if (!matchesProjectFilter(n, projectFilter, projectFilterData.options)) return false;
+      return matchesQuery(n.title, n.text, query);
+    });
+    return sortNotes(list);
+  }, [state.notes, colors, projectFilter, projectFilterData.options, query]);
+
+  const activeTotal = useMemo(() => state.notes.filter((n) => !n.archived).length, [state.notes]);
+  const allActiveTasksCount = useMemo(
+    () => state.notes.filter((n) => !n.archived && Boolean(n.lane)).length,
+    [state.notes],
+  );
+  const activeBump = useCountBump(activeTotal);
+  const activeNotes = useMemo(() => filteredNotes.filter((n) => !n.archived), [filteredNotes]);
+  const archivedNotes = useMemo(() => filteredNotes.filter((n) => n.archived), [filteredNotes]);
+  const taskNotes = useMemo(() => activeNotes.filter((n) => Boolean(n.lane)), [activeNotes]);
+  const archivedTasksCount = useMemo(
+    () => archivedNotes.filter((n) => Boolean(n.lane)).length,
+    [archivedNotes],
+  );
+
+  // Keep open/closing edit target synced without nulling it out during the 200ms exit fade.
+  const liveEditorNote = useMemo(
+    () => (editor.mode === 'edit' && editor.note ? state.notes.find((n) => n.id === editor.note!.id) ?? editor.note : null),
+    [editor.mode, editor.note, state.notes],
+  );
+
+  const openCreate = useCallback(
+    (taskStatus?: TaskStatus) => {
+      void api.refreshProjects();
+      void api.refreshModels();
+      const filteredWorkspace =
+        projectFilter && projectFilter !== PROJECT_FILTER_NONE
+          ? activeProjectOption?.workspacePath ?? ''
+          : '';
+      setEditor({
+        open: true,
+        mode: 'create',
+        note: null,
+        draft: taskStatus
+          ? {
+              taskOn: true,
+              taskStatus,
+              taskSheetOpen: true,
+              workspace: filteredWorkspace || (state.projects[0]?.workspacePath ?? ''),
+            }
+          : filteredWorkspace
+            ? { workspace: filteredWorkspace }
+            : undefined,
+      });
+    },
+    [api, projectFilter, activeProjectOption, state.projects],
+  );
+
+  const openEdit = useCallback(
+    (note: NoteRecord) => {
+      void api.refreshProjects();
+      void api.refreshModels();
+      setEditor({ open: true, mode: 'edit', note });
+    },
+    [api],
+  );
+
+  const handlers: KanbanHandlers = useMemo(
+    () => ({
+      open: openEdit,
+      togglePin: (n) => void api.updateNote(n.id, { pinned: !n.pinned }),
+      toggleArchive: (n) => void api.updateNote(n.id, { archived: !n.archived }),
+      remove: (n) => setDeleteTarget(n),
+      move: (n, status) => void api.moveLane(n.id, status),
+      dispatch: async (n) => {
+        try {
+          await api.dispatch(n.id, { silent: true });
+        } catch (e) {
+          showToast(errorText(e), 'err');
+          throw e;
+        }
+      },
+      reset: async (n) => {
+        try {
+          await api.resetTask(n.id, { silent: true });
+          showToast('已重置为待办');
+        } catch (e) {
+          showToast(errorText(e), 'err');
+          throw e;
+        }
+      },
+      setDue: (n, dueAt) => void api.updateNote(n.id, { dueAt }),
+      toggleSchedule: (n) => {
+        if (!n.schedule) return;
+        void api.updateNote(n.id, { schedule: { ...n.schedule, enabled: !n.schedule.enabled } });
+      },
+      createInLane: (status) => openCreate(status),
+    }),
+    [api, openEdit, openCreate, showToast],
+  );
+
+  const editorBridge: NotesEditorBridge = useMemo(
+    () => ({
+      async saveImage(dataBase64, mimeType) {
+        const r = await bridge.rpc<any>('save_image', { dataBase64, mimeType });
+        const ref = String(r.ref ?? (r.fileName ? `notes-asset:${r.fileName}` : ''));
+        const dataUrl = String(r.dataUrl ?? `data:${mimeType};base64,${dataBase64}`);
+        if (ref) bridge.primeAsset(ref, { dataUrl, mimeType, size: 0 });
+        return { ref, fileName: String(r.fileName ?? ''), dataUrl };
+      },
+      async saveFile(dataBase64, fileName, mimeType) {
+        const r = await bridge.rpc<any>('save_file', { dataBase64, fileName, mimeType });
+        return {
+          ref: String(r.ref ?? (r.fileName ? `notes-file:${r.fileName}` : '')),
+          fileName: String(r.fileName ?? ''),
+          displayName: String(r.displayName ?? fileName),
+        };
+      },
+      getAsset: (ref) => bridge.getAsset(ref),
+      async openFile(ref, displayName) {
+        await bridge.rpc('open_file', { ref, displayName });
+      },
+      hostCapabilities: { message: bridge.caps.message, updateModelContext: bridge.caps.updateModelContext },
+      attachContext: bridge.caps.updateModelContext ? (md) => bridge.attachContext(md) : undefined,
+      sendToChat: bridge.caps.message ? (prompt) => bridge.sendToChat(prompt) : undefined,
+    }),
+    [],
+  );
+
+  const handleSaveEditor = useCallback(
+    async ({ id, data, close }: { id?: string; data: any; close: boolean }) => {
+      const saved = id ? await api.saveNote(id, data) : await api.createNote(data);
+      if (close) setEditor((e) => (e.open ? { ...e, open: false } : e));
+      return saved;
+    },
+    [api],
+  );
+
+  const handleImportDsh = useCallback(async () => {
+    setImporting(true);
+    try {
+      const r = await api.importDsh();
+      showToast(`已导入 ${r.imported} 条便签，复制 ${r.copiedAssets} 个附件`);
+    } catch (e) {
+      showToast(errorText(e), 'err');
+    } finally {
+      setImporting(false);
+    }
+  }, [api, showToast]);
+
+  const handleRefresh = useCallback(async () => {
+    if (reloading) return;
+    setReloading(true);
+    try {
+      await Promise.all([api.reload(), new Promise((r) => window.setTimeout(r, 450))]);
+    } finally {
+      setReloading(false);
+    }
+  }, [api, reloading]);
+
+  const toggleColor = (c: NoteColor) => {
+    setColors((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]));
+  };
+
+  const clearAllFilters = useCallback(() => {
+    setQuery('');
+    setColors([]);
+    setProjectFilter(PROJECT_FILTER_ALL);
+  }, []);
+
+  const tabIndex = Math.max(0, VIEW_TABS.findIndex((t) => t.id === view));
+  const isFiltered = query.trim().length > 0 || colors.length > 0 || Boolean(projectFilter);
+  const showUnboundOption =
+    projectFilterData.unboundCount > 0 || hasAnyUnbound || projectFilter === PROJECT_FILTER_NONE;
+  const displayToast = toast ?? lastToastRef.current;
+  const displayError = state.error ?? lastErrorRef.current;
+
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <img className="brandMark" src={logoUrl} alt="" />
+          <h1>{PLUGIN_DISPLAY_NAME}</h1>
+          <span className={activeBump ? 'pill is-bump' : 'pill'} title="活跃便签数">
+            {activeTotal}
+          </span>
+        </div>
+        <div className="spacer" />
+        <div className="topActions">
+          <button
+            type="button"
+            className="iconBtn"
+            title={hasPendingUpdate ? `设置（发现新版本 v${state.updateNotice?.version}）` : '设置'}
+            aria-label="设置"
+            onClick={() => {
+              void api.refreshModels();
+              setSettingsTab('general');
+              setSettingsExpandNotes(false);
+              setSettingsOpen(true);
+            }}
+          >
+            <Settings size={15} />
+            {hasPendingUpdate ? <span className="iconBadgeDot" aria-hidden="true" /> : null}
+          </button>
+          <button
+            type="button"
+            className={reloading ? 'iconBtn is-busy' : 'iconBtn'}
+            title="刷新"
+            aria-label="刷新"
+            aria-busy={reloading}
+            onClick={() => void handleRefresh()}
+          >
+            <RefreshCw size={15} className={state.loading || reloading ? 'spin' : undefined} />
+          </button>
+          <div className="popoverAnchor" ref={helpRef}>
+            <button
+              type="button"
+              className="iconBtn"
+              title="快捷键"
+              aria-label="快捷键"
+              aria-expanded={helpOpen}
+              onClick={() => setHelpOpen((o) => !o)}
+            >
+              <HelpCircle size={15} />
+            </button>
+            {helpPresence.mounted ? (
+              <div className="popover" data-state={helpPresence.state} role="dialog" aria-label="快捷键">
+                <div className="shortcuts">
+                  {SHORTCUTS.map(([label, key]) => (
+                    <div key={label} style={{ display: 'contents' }}>
+                      <span>{label}</span>
+                      <kbd>{key}</kbd>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </header>
+
+      <div className="toolbar">
+        <div className="tabs" role="tablist" aria-label="视图切换" style={{ ['--tab-index' as string]: tabIndex }}>
+          <div className="tabIndicator" aria-hidden="true" />
+          {VIEW_TABS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              className="tab"
+              aria-selected={view === id}
+              onClick={() => switchView(id)}
+            >
+              <Icon size={13} />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="search">
+          <Search size={13} />
+          <input
+            ref={searchRef}
+            id="notes-search-input"
+            name="search"
+            type="search"
+            value={query}
+            placeholder="搜索标题或正文…"
+            aria-label="搜索便签"
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && query) {
+                e.stopPropagation();
+                setQuery('');
+              }
+            }}
+          />
+          {query ? (
+            <button type="button" className="iconBtn sm" aria-label="清空搜索" onClick={() => setQuery('')}>
+              <X size={12} />
+            </button>
+          ) : (
+            <kbd aria-hidden="true">/</kbd>
+          )}
+        </div>
+
+        <div className="popoverAnchor projectFilter" ref={projectFilterRef}>
+          <div className="projectFilterControl" data-active={Boolean(projectFilter)} data-open={projectOpen}>
+            <button
+              type="button"
+              className="projectFilterBtn"
+              aria-haspopup="listbox"
+              aria-expanded={projectOpen}
+              title={activeProjectOption?.workspacePath ?? activeProjectLabel}
+              onClick={() => {
+                setProjectOpen((open) => {
+                  const next = !open;
+                  if (next) void api.refreshProjects();
+                  return next;
+                });
+              }}
+            >
+              <Folder size={13} aria-hidden="true" />
+              <span className="projectFilterLabel">{activeProjectLabel}</span>
+              {!projectFilter ? (
+                <ChevronDown size={13} className="projectChevron" aria-hidden="true" />
+              ) : null}
+            </button>
+            {projectFilter ? (
+              <button
+                type="button"
+                className="projectClearBtn"
+                aria-label="清除项目筛选"
+                title="清除项目筛选"
+                onClick={() => {
+                  setProjectFilter(PROJECT_FILTER_ALL);
+                  setProjectOpen(false);
+                }}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+          {projectPresence.mounted ? (
+            <div
+              className="popover projectPopover"
+              data-state={projectPresence.state}
+              role="listbox"
+              aria-label="按项目筛选"
+            >
+              <div className="projectPopoverList">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={projectFilter === PROJECT_FILTER_ALL}
+                  className="projectOption"
+                  onClick={() => {
+                    setProjectFilter(PROJECT_FILTER_ALL);
+                    setProjectOpen(false);
+                  }}
+                >
+                  <Folder size={13} aria-hidden="true" className="projectOptionIcon" />
+                  <span className="projectOptionName">全部项目</span>
+                  <span className="projectOptionCount">{projectFilterData.totalCount}</span>
+                  <Check
+                    size={13}
+                    aria-hidden="true"
+                    className="projectOptionCheck"
+                    data-visible={projectFilter === PROJECT_FILTER_ALL}
+                  />
+                </button>
+                {projectFilterData.options.length > 0 ? (
+                  <>
+                    <div className="projectPopoverSep" role="separator" />
+                    {projectFilterData.options.map((opt) => {
+                      const selected = projectFilter === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          className="projectOption"
+                          data-empty={opt.count === 0}
+                          title={opt.workspacePath}
+                          onClick={() => {
+                            setProjectFilter(opt.value);
+                            setProjectOpen(false);
+                          }}
+                        >
+                          <Folder size={13} aria-hidden="true" className="projectOptionIcon" />
+                          <span className="projectOptionName">{opt.label}</span>
+                          <span className="projectOptionCount">{opt.count}</span>
+                          <Check size={13} aria-hidden="true" className="projectOptionCheck" data-visible={selected} />
+                        </button>
+                      );
+                    })}
+                  </>
+                ) : (
+                  <div className="projectEmptyHint">暂无已识别项目</div>
+                )}
+                {showUnboundOption ? (
+                  <>
+                    <div className="projectPopoverSep" role="separator" />
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={projectFilter === PROJECT_FILTER_NONE}
+                      className="projectOption"
+                      data-empty={projectFilterData.unboundCount === 0}
+                      onClick={() => {
+                        setProjectFilter(PROJECT_FILTER_NONE);
+                        setProjectOpen(false);
+                      }}
+                    >
+                      <Folder size={13} aria-hidden="true" className="projectOptionIcon is-muted" />
+                      <span className="projectOptionName">未关联项目</span>
+                      <span className="projectOptionCount">{projectFilterData.unboundCount}</span>
+                      <Check
+                        size={13}
+                        aria-hidden="true"
+                        className="projectOptionCheck"
+                        data-visible={projectFilter === PROJECT_FILTER_NONE}
+                      />
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          className="iconBtn filterBtn"
+          title="按颜色筛选"
+          aria-label="按颜色筛选"
+          aria-pressed={filterOpen || colors.length > 0}
+          onClick={() => setFilterOpen((o) => !o)}
+        >
+          <SlidersHorizontal size={14} />
+          {colors.length > 0 ? <span className="filterBadge">{colors.length}</span> : null}
+        </button>
+
+        <div className="spacer" />
+
+        <button type="button" className="btn primary" onClick={() => openCreate()}>
+          <Plus size={14} strokeWidth={2.4} />
+          新建便签
+        </button>
+      </div>
+
+      <div className="colorRow" data-open={filterOpen}>
+        <div>
+          <div className="colorChips" role="group" aria-label="颜色筛选">
+            {COLOR_META.map((c) => {
+              const active = colors.includes(c.id);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="colorChip"
+                  title={c.label}
+                  aria-label={c.label}
+                  aria-pressed={active}
+                  data-dim={colors.length > 0 && !active}
+                  style={{ ['--paper' as string]: c.paper, ['--ring' as string]: c.ring }}
+                  onClick={() => toggleColor(c.id)}
+                />
+              );
+            })}
+            {colors.length > 0 ? (
+              <button type="button" className="btn sm ghost" onClick={() => setColors([])}>
+                全部
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {bannerPresence.mounted && displayError ? (
+        <div className="bannerWrap" data-open={bannerPresence.state === 'open'}>
+          <div>
+            <div className="banner" role="alert">
+              <AlertTriangle size={14} />
+              <span>{displayError}</span>
+              <button type="button" className="iconBtn sm" aria-label="关闭错误提示" onClick={api.clearError}>
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <main className="viewport">
+        {state.loading && state.notes.length === 0 ? (
+          <div className="skeletonGrid" aria-busy="true" aria-label="加载中">
+            {Array.from({ length: 8 }, (_, i) => (
+              <div key={i} className="skeleton" />
+            ))}
+          </div>
+        ) : (
+          <>
+            {visited.wall ? (
+              <div ref={wallLayerRef} className="viewLayer" hidden={view !== 'wall'}>
+                <PaperWallView
+                  notes={activeNotes}
+                  archived={archivedNotes}
+                  totalCount={state.notes.length}
+                  filtered={isFiltered}
+                  now={minuteNow}
+                  active={view === 'wall'}
+                  handlers={handlers}
+                  dsh={state.dsh}
+                  importing={importing}
+                  onCreate={() => openCreate()}
+                  onImport={handleImportDsh}
+                  onClearFilter={clearAllFilters}
+                />
+              </div>
+            ) : null}
+            {visited.kanban ? (
+              <div ref={kanbanLayerRef} className="viewLayer" hidden={view !== 'kanban'}>
+                <KanbanView
+                  notes={taskNotes}
+                  totalTaskCount={allActiveTasksCount}
+                  filtered={isFiltered}
+                  archivedCount={archivedTasksCount}
+                  now={now}
+                  minuteNow={minuteNow}
+                  active={view === 'kanban'}
+                  handlers={handlers}
+                  onGoWall={() => switchView('wall')}
+                  onClearFilter={clearAllFilters}
+                />
+              </div>
+            ) : null}
+            {visited.calendar ? (
+              <div ref={calLayerRef} className="viewLayer" hidden={view !== 'calendar'}>
+                <CalendarView notes={filteredNotes} now={minuteNow} onOpen={openEdit} />
+              </div>
+            ) : null}
+          </>
+        )}
+      </main>
+
+      <EditorPageDialog
+        open={editor.open}
+        mode={editor.mode}
+        note={liveEditorNote}
+        initialDraft={editor.draft}
+        defaultTitle={state.settings.defaultTitle}
+        projects={state.projects}
+        models={state.models}
+        bridge={editorBridge}
+        onSave={handleSaveEditor}
+        onClose={() => setEditor((e) => ({ ...e, open: false }))}
+        onDispatch={(id) => api.dispatch(id, { silent: true })}
+        onResetTask={(id) => api.resetTask(id, { silent: true })}
+      />
+
+      <SettingsDialog
+        open={settingsOpen}
+        settings={state.settings}
+        webdavStatus={state.webdavStatus}
+        models={state.models}
+        dsh={state.dsh}
+        updateNotice={state.updateNotice}
+        updateInstall={state.updateInstall}
+        initialTab={settingsTab}
+        expandNotesOnOpen={settingsExpandNotes}
+        api={api}
+        onClose={() => setSettingsOpen(false)}
+        onToast={showToast}
+      />
+
+      <UpdateBanner
+        notice={state.updateNotice}
+        install={state.updateInstall}
+        autoInstallEnabled={state.settings.autoInstallUpdates}
+        settingsOpen={settingsOpen}
+        ackedVersion={ackedUpdateVersion}
+        onAckCompleted={(ver) => setAckedUpdateVersion(ver)}
+        onDismiss={(ver) => void api.dismissUpdate(ver)}
+        onOpenNotes={() => {
+          setSettingsTab('about');
+          setSettingsExpandNotes(true);
+          setSettingsOpen(true);
+        }}
+        onInstall={(ver) => void api.installUpdate(ver, { auto: false }).catch((e) => showToast(errorText(e), 'err'))}
+        onOpenRelease={(href) => void bridge.openExternal(href)}
+      />
+
+      <DeleteConfirm
+        note={deleteTarget}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) void api.deleteNote(deleteTarget.id);
+          setDeleteTarget(null);
+        }}
+      />
+
+      {toastPresence.mounted && displayToast ? (
+        <div key={displayToast.key} className="toast" data-state={toastPresence.state} data-tone={displayToast.tone} role="status">
+          {displayToast.tone === 'err' ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
+          <span>{displayToast.text}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}

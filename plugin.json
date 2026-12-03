@@ -1,0 +1,21 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-plugin-notes",
+  "displayName": "智能便签",
+  "version": "0.1.6",
+  "description": "集纸卡墙、看板泳道、日历视图、工作区任务派发、Cron 定时执行与 WebDAV 云同步于一体的智能便签工具。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开智能便签面板",
+    "把当前讨论整理成一张待办便签并绑定当前工作区",
+    "查看今日到期和正在执行的便签任务"
+  ],
+  "author": "yanguirong",
+  "homepage": "https://github.com/yanguirong/agy-plugin-notes",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yanguirong/agy-plugin-notes.git"
+  },
+  "license": "MIT",
+  "keywords": ["notes", "kanban", "calendar", "cron", "webdav"]
+}

@@ -1,0 +1,20 @@
+# Dependencies & local caches
+node_modules/
+.pnpm-store/
+
+# Build outputs (Method A: built by CI / Release workflow, not tracked in Git)
+/dist/
+/release/
+
+# Local plugin runtime data & test temp files
+.data/
+*.log
+*.tmp
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+progress.txt

@@ -1,0 +1,604 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { APP_MIME_TYPE, APP_RESOURCE_URI, TASK_DISPATCH_MARK } from '../src/shared/constants.ts';
+import { createAssetStore } from '../src/server/asset-store.ts';
+import { detectDshNotes, importFromDsh } from '../src/server/dsh-importer.ts';
+import {
+  createLsClient,
+  discoverLsEndpoint,
+  parseLsCommandLine,
+} from '../src/server/ls-client.ts';
+import { createNotesMcpServer } from '../src/server/mcp-tools.ts';
+import { createNoteStore } from '../src/server/note-store.ts';
+import {
+  createProjectResolver,
+  decodeWorkspaceUriToPath,
+  normalizeRawProject,
+} from '../src/server/project-resolver.ts';
+import {
+  applyScheduleDispatch,
+  isNoteScheduleDue,
+  nextFireAt,
+  scheduleBlockReason,
+} from '../src/server/schedule.ts';
+import { createBackgroundScheduler } from '../src/server/scheduler.ts';
+import { buildTaskDispatchMessage, createTaskDispatcher } from '../src/server/task-dispatch.ts';
+import { createWebdavSync } from '../src/server/webdav-sync.ts';
+
+function makeTempDir(prefix) {
+  return mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+test('ls-client: parses command lines and discovers hub_*.json prioritizing ppid', async () => {
+  const parsed = parseLsCommandLine(
+    '"C:\\app\\language_server.exe" --http_port=58650 --csrf_token="tok-123"',
+  );
+  assert.equal(parsed.isCandidate, true);
+  assert.equal(parsed.port, 58650);
+  assert.equal(parsed.csrfToken, 'tok-123');
+
+  const tmp = makeTempDir('agy-notes-ls-');
+  try {
+    const daemonDir = path.join(tmp, 'daemon');
+    mkdirSync(daemonDir, { recursive: true });
+    writeFileSync(
+      path.join(daemonDir, 'hub_41001.json'),
+      JSON.stringify({ pid: 1001, httpPort: 41001, csrfToken: 'tok-other' }),
+    );
+    writeFileSync(
+      path.join(daemonDir, 'hub_41002.json'),
+      JSON.stringify({ pid: 2002, httpPort: 41002, csrfToken: 'tok-ppid' }),
+    );
+    writeFileSync(
+      path.join(daemonDir, 'hub_41003.json'),
+      JSON.stringify({ pid: 9999, httpPort: 41003, csrfToken: 'tok-dead' }),
+    );
+
+    const probedUrls = [];
+    const ep = await discoverLsEndpoint({
+      env: {},
+      ppid: 2002,
+      daemonDirs: [daemonDir],
+      isPidAliveFn: (pid) => pid === 1001 || pid === 2002,
+      fetchFn: async (url) => {
+        probedUrls.push(String(url));
+        return new Response(JSON.stringify({ userStatus: { name: 'ok' } }), { status: 200 });
+      },
+    });
+
+    assert.ok(ep);
+    assert.equal(ep.addr, '127.0.0.1:41002');
+    assert.equal(ep.csrfToken, 'tok-ppid');
+    assert.equal(
+      probedUrls[0],
+      'http://127.0.0.1:41002/exa.language_server_pb.LanguageServerService/GetUserStatus',
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('ls-client: calls ReadProject with {id} and ConversationService with Connect headers', async () => {
+  const calls = [];
+  const client = createLsClient({
+    env: {
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:58650',
+      ANTIGRAVITY_CSRF_TOKEN: 'csrf-abc',
+    },
+    fetchFn: async (url, init) => {
+      const headers = init?.headers ?? {};
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      calls.push({ url: String(url), headers, body });
+
+      if (String(url).endsWith('/ListProjects')) {
+        return new Response(JSON.stringify({ projectIds: ['proj-1'] }), { status: 200 });
+      }
+      if (String(url).endsWith('/ReadProject')) {
+        assert.equal(body.id, 'proj-1');
+        return new Response(
+          JSON.stringify({ project: { id: 'proj-1', name: 'demo-web-app' } }),
+          { status: 200 },
+        );
+      }
+      if (String(url).endsWith('/CreateConversation')) {
+        assert.equal(headers['Connect-Protocol-Version'], '1');
+        assert.equal(headers['x-antigravity-csrf-token'], 'csrf-abc');
+        return new Response(
+          JSON.stringify({
+            conversation: {
+              id: 'conv-123',
+              state: { runState: 'RUN_STATE_RUNNING' },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (String(url).endsWith('/GetConversation')) {
+        return new Response(
+          JSON.stringify({
+            id: 'conv-123',
+            state: { runState: 'RUN_STATE_IDLE', summary: 'Finished cleanly' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (String(url).endsWith('/GetUserStatus')) {
+        return new Response(
+          JSON.stringify({
+            userStatus: {
+              cascadeModelConfigData: {
+                clientModelConfigs: [
+                  {
+                    label: 'Gemini 4 Hydrogen (High)',
+                    modelOrAlias: { model: 'MODEL_PLACEHOLDER_M525' },
+                    tagTitle: 'New',
+                    quotaInfo: { remainingFraction: 0.85 },
+                    isRecommended: true,
+                    supportsImages: true,
+                  },
+                  {
+                    label: 'GPT-OSS 120B (Medium)',
+                    modelOrAlias: { model: 'MODEL_OPENAI_GPT_OSS_120B_MEDIUM' },
+                    tagTitle: 'Notice',
+                    quotaInfo: { remainingFraction: 1 },
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+
+  const ids = await client.listProjectIds();
+  assert.deepEqual(ids, ['proj-1']);
+  const proj = await client.readProject('proj-1');
+  assert.equal(proj?.name, 'demo-web-app');
+
+  const models = await client.listAvailableModels();
+  assert.equal(models.length, 2);
+  assert.deepEqual(models[0], {
+    id: 'MODEL_PLACEHOLDER_M525',
+    label: 'Gemini 4 Hydrogen (High)',
+    tagTitle: 'New',
+    remainingFraction: 0.85,
+    isRecommended: true,
+    supportsImages: true,
+  });
+  assert.equal(models[1].id, 'MODEL_OPENAI_GPT_OSS_120B_MEDIUM');
+
+  const offlineClient = createLsClient({
+    env: { ANTIGRAVITY_LS_ADDRESS: 'test.invalid' },
+  });
+  const fallbackModels = await offlineClient.listAvailableModels();
+  assert.deepEqual(
+    fallbackModels.map((m) => m.id),
+    ['flash_lite', 'flash', 'pro'],
+  );
+
+  const conv = await client.createConversation({
+    projectId: 'proj-1',
+    title: 'Test',
+    prompt: [{ text: 'hello' }],
+  });
+  assert.equal(conv.id, 'conv-123');
+  const got = await client.getConversation('conv-123');
+  assert.equal(got?.state?.runState, 'RUN_STATE_IDLE');
+  assert.equal(got?.state?.summary, 'Finished cleanly');
+});
+
+test('project-resolver: decodes Windows URIs, filters sidecars, and resolves workspace paths', async () => {
+  assert.equal(
+    decodeWorkspaceUriToPath('file:///d%3A/projects/demo-web-app', 'win32'),
+    'D:\\projects\\demo-web-app',
+  );
+  assert.equal(
+    decodeWorkspaceUriToPath('file:///d%3A/projects/workspace/%E6%8F%92%E4%BB%B6', 'win32'),
+    'D:\\projects\\workspace\\插件',
+  );
+
+  assert.equal(
+    normalizeRawProject(
+      { id: 'sidecar-1', name: 'usage-monitor/panel', sidecar: { sidecarId: 'usage-monitor/panel' } },
+      'win32',
+    ),
+    null,
+  );
+
+  const tmp = makeTempDir('agy-notes-proj-');
+  try {
+    const projectsDir = path.join(tmp, 'projects');
+    mkdirSync(projectsDir, { recursive: true });
+    writeFileSync(
+      path.join(projectsDir, 'p1.json'),
+      JSON.stringify({
+        id: 'e2994f91-0f9c-4d3a-bf2c-062d6b69195b',
+        name: 'demo-web-app',
+        projectResources: {
+          resources: [
+            {
+              gitFolder: { folderUri: 'file:///d%3A/projects/demo-web-app', defaultBranch: 'master' },
+            },
+          ],
+        },
+        environments: {
+          environments: [
+            {
+              id: 'env-wt-1',
+              name: 'wt',
+              resources: { resources: [{ folderUri: 'file:///C:/worktrees/demo-web-app/wt' }] },
+            },
+          ],
+        },
+      }),
+    );
+
+    const resolver = createProjectResolver({ projectsDir, platform: 'win32' });
+    const list = await resolver.listProjects();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].workspacePath, 'D:\\projects\\demo-web-app');
+
+    const exact = await resolver.resolveWorkspaceToProject('d:\\projects\\DEMO-WEB-APP');
+    assert.equal(exact.projectId, 'e2994f91-0f9c-4d3a-bf2c-062d6b69195b');
+
+    const sub = await resolver.resolveWorkspaceToProject('D:\\projects\\demo-web-app\\src\\views');
+    assert.equal(sub.projectId, 'e2994f91-0f9c-4d3a-bf2c-062d6b69195b');
+
+    const envMatch = await resolver.resolveWorkspaceToProject('C:\\worktrees\\demo-web-app\\wt');
+    assert.equal(envMatch.projectId, 'e2994f91-0f9c-4d3a-bf2c-062d6b69195b');
+    assert.equal(envMatch.environmentId, 'env-wt-1');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('task-dispatch & scheduler: dispatches, rolls back on error, respects soft gates & settles idle runs', async () => {
+  const tmp = makeTempDir('agy-notes-sched-');
+  try {
+    const dataDir = path.join(tmp, 'data');
+    const projectsDir = path.join(tmp, 'projects');
+    mkdirSync(projectsDir, { recursive: true });
+    writeFileSync(
+      path.join(projectsDir, 'p1.json'),
+      JSON.stringify({
+        id: 'proj-demo',
+        name: 'demo-web-app',
+        projectResources: {
+          resources: [{ folderUri: 'file:///d%3A/projects/demo-web-app' }],
+        },
+      }),
+    );
+
+    const assetStore = createAssetStore(path.join(dataDir, 'assets'));
+    const noteStore = createNoteStore({ dataDir, assetStore });
+    await noteStore.init();
+
+    const img = await assetStore.saveImage({
+      dataBase64: Buffer.from('fake-png-bytes').toString('base64'),
+      mimeType: 'image/png',
+    });
+
+    const msg = buildTaskDispatchMessage({
+      noteId: 'n1',
+      title: 'Fix button',
+      workspace: 'D:\\projects\\demo-web-app',
+      attachments: [{ kind: 'image', ref: img.ref, absPath: assetStore.resolveAssetPath(img.ref) }],
+    });
+    assert.ok(msg.startsWith(`${TASK_DISPATCH_MARK} Fix button`));
+    assert.ok(msg.includes('notes_get'));
+    assert.ok(msg.includes('notes_task_report'));
+    assert.ok(msg.includes(img.ref));
+
+    let shouldFailCreate = true;
+    let convState = 'RUN_STATE_RUNNING';
+    let createdCount = 0;
+
+    const fakeLs = {
+      async getEndpoint() {
+        return {
+          addr: '127.0.0.1:58650',
+          baseUrl: 'http://127.0.0.1:58650',
+          csrfToken: 'tok',
+          isDynamic: false,
+        };
+      },
+      async callLanguageServer() {
+        return {};
+      },
+      async callConversationService() {
+        return {};
+      },
+      async listProjectIds() {
+        return ['proj-demo'];
+      },
+      async readProject() {
+        return null;
+      },
+      async createConversation(req) {
+        if (shouldFailCreate) throw new Error('LS unavailable');
+        createdCount += 1;
+        assert.equal(req.projectId, 'proj-demo');
+        assert.ok(req.title?.startsWith(TASK_DISPATCH_MARK));
+        return { id: `conv-${createdCount}`, state: { runState: 'RUN_STATE_RUNNING' } };
+      },
+      async getConversation(id) {
+        return { id, state: { runState: convState, summary: 'Auto-settled summary' } };
+      },
+      async refreshMcpServer() {},
+    };
+
+    const projectResolver = createProjectResolver({ projectsDir, platform: 'win32' });
+    const dispatcher = createTaskDispatcher({
+      noteStore,
+      assetStore,
+      lsClient: fakeLs,
+      projectResolver,
+    });
+
+    const noWs = await noteStore.create({ title: 'No WS', text: 'x', laneStatus: 'todo' });
+    const noWsRes = await dispatcher.executeTask(noWs.id);
+    assert.equal(noWsRes.ok, false);
+    if (!noWsRes.ok) assert.equal(noWsRes.reason, 'missing-workspace');
+
+    const now = 1_800_000_000_000;
+    const task = await noteStore.create({
+      title: 'Scheduled task',
+      text: `Check screenshot ![img](${img.ref})`,
+      laneStatus: 'todo',
+      workspace: 'D:\\projects\\demo-web-app',
+      schedule: {
+        enabled: true,
+        mode: 'once',
+        at: now - 10_000,
+        nextAt: now - 10_000,
+      },
+    });
+
+    const failRes = await dispatcher.executeTask(task.id);
+    assert.equal(failRes.ok, false);
+    assert.equal(noteStore.getLease(task.id), undefined);
+    assert.equal(noteStore.get(task.id)?.lane?.status, 'todo');
+
+    shouldFailCreate = false;
+    const scheduler = createBackgroundScheduler({
+      dataDir,
+      noteStore,
+      taskDispatcher: dispatcher,
+      scheduleMath: { nextFireAt, isNoteScheduleDue, scheduleBlockReason, applyScheduleDispatch },
+      lsClient: fakeLs,
+      nowFn: () => now,
+      enableTimers: false,
+    });
+
+    scheduler.start();
+    assert.equal(scheduler.getStatus().isLeader, true);
+    assert.equal(existsSync(path.join(dataDir, 'scheduler.lock')), true);
+
+    await scheduler.tickSchedules(now);
+    const runningNote = noteStore.get(task.id);
+    assert.equal(runningNote.lane?.status, 'running');
+    assert.equal(noteStore.getLease(task.id)?.sessionId, 'conv-1');
+    assert.equal(runningNote.schedule?.enabled, false);
+
+    await scheduler.pollActiveRuns(now);
+    assert.equal(noteStore.get(task.id)?.lane?.status, 'running');
+
+    convState = 'RUN_STATE_IDLE';
+    await scheduler.pollActiveRuns(now + 1_000);
+    assert.equal(noteStore.get(task.id)?.lane?.status, 'running');
+    await scheduler.pollActiveRuns(now + 3_500);
+
+    const settled = noteStore.get(task.id);
+    assert.equal(settled.lane?.status, 'done');
+    assert.equal(settled.lane?.run?.summary, 'Auto-settled summary');
+    assert.equal(noteStore.getLease(task.id), undefined);
+
+    await scheduler.stop();
+    assert.equal(existsSync(path.join(dataDir, 'scheduler.lock')), false);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('mcp-tools: verifies ui:// resource, open_notes_board (<4KB), 8 notes_* tools, and notes_app_rpc', async () => {
+  const tmp = makeTempDir('agy-notes-mcp-');
+  try {
+    const pluginRoot = path.join(tmp, 'plugin');
+    const dataDir = path.join(tmp, 'data');
+    mkdirSync(path.join(pluginRoot, 'dist'), { recursive: true });
+    writeFileSync(path.join(pluginRoot, 'dist', 'app.html'), '<!doctype html><html><body>OK</body></html>');
+
+    const assetStore = createAssetStore(path.join(dataDir, 'assets'));
+    const noteStore = createNoteStore({ dataDir, assetStore });
+    await noteStore.init();
+
+    const projectResolver = createProjectResolver({ projectsDir: path.join(tmp, 'no-proj') });
+    const dispatcher = createTaskDispatcher({ noteStore, assetStore, lsClient: null, projectResolver });
+    const webdavSync = createWebdavSync({ dataDir, noteStore });
+    const dshImporter = {
+      detect: () => detectDshNotes(noteStore, path.join(tmp, 'no-dsh')),
+      importAll: () => importFromDsh({ noteStore, assetStore, dshHome: path.join(tmp, 'no-dsh') }),
+    };
+
+    const server = createNotesMcpServer({
+      pluginRoot,
+      noteStore,
+      assetStore,
+      projectResolver,
+      taskDispatcher: dispatcher,
+      webdavSync,
+      dshImporter,
+      getSchedulerStatus: () => ({ isLeader: true, activeRunCount: 0, lastTickAt: null }),
+    });
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '1.0.0' }, { capabilities: {} });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    const resList = await client.listResources();
+    const uiRes = resList.resources.find((r) => r.uri === APP_RESOURCE_URI);
+    assert.ok(uiRes);
+    assert.equal(uiRes.mimeType, APP_MIME_TYPE);
+
+    const readRes = await client.readResource({ uri: APP_RESOURCE_URI });
+    assert.equal(readRes.contents[0].mimeType, APP_MIME_TYPE);
+    assert.match(String(readRes.contents[0].text), /OK/);
+
+    const tools = await client.listTools();
+    const openTool = tools.tools.find((t) => t.name === 'open_notes_board');
+    assert.ok(openTool);
+    assert.equal(openTool._meta?.ui?.resourceUri, APP_RESOURCE_URI);
+    assert.deepEqual(openTool._meta?.['com.google.antigravity/ui']?.entrypoints, [
+      { type: 'global', title: '智能便签' },
+      { type: 'aux_pane', title: '智能便签' },
+    ]);
+
+    const openResult = await client.callTool({ name: 'open_notes_board', arguments: {} });
+    assert.ok(JSON.stringify(openResult).length < 4096);
+    assert.equal(openResult.structuredContent?.ok, true);
+
+    const openWithWs = await client.callTool({
+      name: 'open_notes_board',
+      arguments: { view: 'kanban', workspace: 'D:\\projects\\alpha' },
+    });
+    assert.ok(JSON.stringify(openWithWs).length < 4096);
+    assert.equal(openWithWs.structuredContent?.launch?.workspace, 'D:\\projects\\alpha');
+
+    const created = await client.callTool({
+      name: 'notes_create',
+      arguments: {
+        title: 'Agent Note',
+        text: 'Body',
+        laneStatus: 'todo',
+        color: 'blue',
+        workspace: 'D:\\projects\\alpha',
+      },
+    });
+    const noteId = created.structuredContent.id;
+    assert.equal(created.structuredContent.origin, 'agent');
+
+    const unboundCreated = await client.callTool({
+      name: 'notes_create',
+      arguments: { title: 'Unbound Note', text: 'Plain' },
+    });
+    const unboundId = unboundCreated.structuredContent.id;
+
+    const listed = await client.callTool({ name: 'notes_list', arguments: {} });
+    assert.equal(listed.structuredContent.notes.length, 2);
+
+    const listedAlpha = await client.callTool({
+      name: 'notes_list',
+      arguments: { workspace: 'd:/projects/alpha/' },
+    });
+    assert.deepEqual(
+      listedAlpha.structuredContent.notes.map((n) => n.id),
+      [noteId],
+    );
+
+    const listedByName = await client.callTool({
+      name: 'notes_list',
+      arguments: { workspace: 'alpha' },
+    });
+    assert.deepEqual(
+      listedByName.structuredContent.notes.map((n) => n.id),
+      [noteId],
+    );
+
+    const listedUnbound = await client.callTool({
+      name: 'notes_list',
+      arguments: { workspace: '__none__' },
+    });
+    assert.deepEqual(
+      listedUnbound.structuredContent.notes.map((n) => n.id),
+      [unboundId],
+    );
+
+    await client.callTool({ name: 'notes_delete', arguments: { note_id: unboundId } });
+
+    const got = await client.callTool({ name: 'notes_get', arguments: { note_id: noteId } });
+    assert.equal(got.structuredContent.title, 'Agent Note');
+
+    const pinned = await client.callTool({
+      name: 'notes_set_pinned',
+      arguments: { note_id: noteId, pinned: true },
+    });
+    assert.equal(pinned.structuredContent.pinned, true);
+
+    const setStatusDenied = await client.callTool({
+      name: 'notes_task_set_status',
+      arguments: { note_id: noteId, status: 'running' },
+    });
+    assert.equal(setStatusDenied.isError, true);
+
+    const reportDenied = await client.callTool({
+      name: 'notes_task_report',
+      arguments: { note_id: noteId, ok: true, summary: 'nope' },
+    });
+    assert.equal(reportDenied.isError, true);
+
+    await noteStore.grantTaskLease(noteId, 'sess-1', 'user');
+    const setStatusOk = await client.callTool({
+      name: 'notes_task_set_status',
+      arguments: { note_id: noteId, status: 'running' },
+    });
+    assert.notEqual(setStatusOk.isError, true);
+
+    const reportOk = await client.callTool({
+      name: 'notes_task_report',
+      arguments: { note_id: noteId, ok: true, summary: 'Done in test' },
+    });
+    assert.equal(reportOk.structuredContent.lane.status, 'done');
+
+    await client.callTool({
+      name: 'notes_app_rpc',
+      arguments: {
+        action: 'update_settings',
+        payload: {
+          patch: {
+            defaultModel: 'pro',
+            webdav: { url: 'https://dav.example.com', username: 'u', password: 'secret-pw' },
+          },
+        },
+      },
+    });
+    const boot = await client.callTool({
+      name: 'notes_app_rpc',
+      arguments: { action: 'bootstrap' },
+    });
+    assert.equal(boot.structuredContent.settings.defaultModel, 'pro');
+    assert.equal(boot.structuredContent.settings.webdav.hasPassword, true);
+    assert.equal('password' in boot.structuredContent.settings.webdav, false);
+    assert.deepEqual(
+      boot.structuredContent.models.map((m) => m.id),
+      ['flash_lite', 'flash', 'pro'],
+    );
+
+    const listedModels = await client.callTool({
+      name: 'notes_app_rpc',
+      arguments: { action: 'list_models' },
+    });
+    assert.deepEqual(
+      listedModels.structuredContent.models.map((m) => m.id),
+      ['flash_lite', 'flash', 'pro'],
+    );
+    assert.equal(readFileSync(path.join(dataDir, 'settings.json'), 'utf8').includes('secret-pw'), true);
+
+    const delRes = await client.callTool({
+      name: 'notes_delete',
+      arguments: { note_id: noteId },
+    });
+    assert.equal(delRes.structuredContent.deleted, true);
+
+    await Promise.all([client.close(), server.close()]);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

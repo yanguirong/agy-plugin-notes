@@ -1,0 +1,282 @@
+import type { AgyProjectOption, NoteRecord } from './types';
+
+export const PROJECT_FILTER_ALL = '';
+export const PROJECT_FILTER_NONE = '__none__';
+
+export interface ProjectFilterOption {
+  /** Stable normalized key (primary workspace path key). */
+  value: string;
+  /** Disambiguated display label. */
+  label: string;
+  /** Raw OS workspace path suitable for pre-filling new notes/tasks. */
+  workspacePath: string;
+  /** Known Antigravity project ID when backed by `AgyProjectOption`. */
+  projectId?: string;
+  /** Normalized workspace keys (primary + any worktree environments). */
+  matchKeys: string[];
+  /** Number of notes in the active scope matching this project. */
+  count: number;
+}
+
+export function normalizeWorkspacePathKey(raw: string | undefined | null): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  let decoded = trimmed;
+  if (/^file:\/\//iu.test(decoded)) {
+    decoded = decoded.replace(/^file:\/\//iu, '');
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      decoded = decoded.replace(/%3A/giu, ':');
+    }
+    if (/^\/+[A-Za-z]:/u.test(decoded)) {
+      decoded = decoded.replace(/^\/+(?=[A-Za-z]:)/u, '');
+    }
+  } else if (/%[0-9A-Fa-f]{2}/u.test(decoded)) {
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      // Keep literal path characters
+    }
+  }
+
+  const slashNormalized = decoded.replace(/\\/gu, '/').replace(/\/+/gu, '/');
+  const clean = slashNormalized === '/' ? '/' : slashNormalized.replace(/\/+$/u, '');
+  return clean.toLowerCase();
+}
+
+function leafFolderName(rawPath: string): string {
+  const parts = rawPath.replace(/[\\/]+$/u, '').split(/[\\/]/u).filter(Boolean);
+  return parts[parts.length - 1] || rawPath;
+}
+
+function parentAndLeafLabel(rawPath: string): string {
+  const parts = rawPath.replace(/[\\/]+$/u, '').split(/[\\/]/u).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+  }
+  return parts[parts.length - 1] || rawPath;
+}
+
+interface MutableProjectEntry {
+  value: string;
+  baseName: string;
+  workspacePath: string;
+  projectId?: string;
+  matchKeys: string[];
+  count: number;
+}
+
+function findMatchingEntry(
+  note: NoteRecord,
+  entries: readonly MutableProjectEntry[],
+): MutableProjectEntry | null {
+  const pid = note.projectId?.trim();
+  if (pid) {
+    const byId = entries.find((e) => e.projectId === pid);
+    if (byId) return byId;
+  }
+
+  const noteKey = normalizeWorkspacePathKey(note.workspace);
+  if (!noteKey) return null;
+
+  for (const entry of entries) {
+    if (entry.matchKeys.includes(noteKey)) return entry;
+  }
+
+  let bestAncestor: MutableProjectEntry | null = null;
+  for (const entry of entries) {
+    if (entry.value && entry.value !== '/' && noteKey.startsWith(`${entry.value}/`)) {
+      if (!bestAncestor || entry.value.length > bestAncestor.value.length) {
+        bestAncestor = entry;
+      }
+    }
+  }
+  return bestAncestor;
+}
+
+export function buildProjectFilterOptions(
+  projects: readonly AgyProjectOption[],
+  notes: readonly NoteRecord[],
+  inScope: (note: NoteRecord) => boolean = (n) => !n.archived,
+): {
+  options: ProjectFilterOption[];
+  totalCount: number;
+  unboundCount: number;
+} {
+  const entries: MutableProjectEntry[] = [];
+  const byValue = new Map<string, MutableProjectEntry>();
+
+  for (const proj of projects) {
+    const rawWs = (proj.workspacePath || '').trim();
+    const key = normalizeWorkspacePathKey(rawWs);
+    if (!key || byValue.has(key)) continue;
+
+    const matchKeys = [key];
+    for (const env of proj.environments ?? []) {
+      const envKey = normalizeWorkspacePathKey(env.workspacePath);
+      if (envKey && !matchKeys.includes(envKey)) matchKeys.push(envKey);
+    }
+
+    const entry: MutableProjectEntry = {
+      value: key,
+      baseName: leafFolderName(rawWs) || proj.name?.trim() || rawWs,
+      workspacePath: rawWs,
+      projectId: proj.projectId || proj.id || undefined,
+      matchKeys,
+      count: 0,
+    };
+    entries.push(entry);
+    byValue.set(key, entry);
+  }
+
+  let totalCount = 0;
+  let unboundCount = 0;
+
+  for (const note of notes) {
+    const scoped = inScope(note);
+    if (scoped) totalCount += 1;
+
+    const matched = findMatchingEntry(note, entries);
+    if (matched) {
+      if (scoped) matched.count += 1;
+      continue;
+    }
+
+    const rawWs = note.workspace?.trim() ?? '';
+    const noteKey = normalizeWorkspacePathKey(rawWs);
+    if (noteKey) {
+      let extra = byValue.get(noteKey);
+      if (!extra) {
+        extra = {
+          value: noteKey,
+          baseName: leafFolderName(rawWs),
+          workspacePath: rawWs,
+          projectId: note.projectId?.trim() || undefined,
+          matchKeys: [noteKey],
+          count: 0,
+        };
+        entries.push(extra);
+        byValue.set(noteKey, extra);
+      }
+      if (scoped) extra.count += 1;
+    } else if (scoped) {
+      unboundCount += 1;
+    }
+  }
+
+  const baseCounts = new Map<string, number>();
+  for (const e of entries) {
+    const k = e.baseName.toLowerCase();
+    baseCounts.set(k, (baseCounts.get(k) ?? 0) + 1);
+  }
+
+  const labelDrafts = entries.map((e) => ({
+    entry: e,
+    label:
+      (baseCounts.get(e.baseName.toLowerCase()) ?? 0) > 1
+        ? parentAndLeafLabel(e.workspacePath)
+        : e.baseName,
+  }));
+
+  const draftCounts = new Map<string, number>();
+  for (const d of labelDrafts) {
+    const k = d.label.toLowerCase();
+    draftCounts.set(k, (draftCounts.get(k) ?? 0) + 1);
+  }
+
+  const options: ProjectFilterOption[] = labelDrafts.map(({ entry, label }) => ({
+    value: entry.value,
+    label: (draftCounts.get(label.toLowerCase()) ?? 0) > 1 ? entry.workspacePath : label,
+    workspacePath: entry.workspacePath,
+    ...(entry.projectId ? { projectId: entry.projectId } : {}),
+    matchKeys: entry.matchKeys,
+    count: entry.count,
+  }));
+
+  options.sort(
+    (a, b) =>
+      Number(b.count > 0) - Number(a.count > 0) || a.label.localeCompare(b.label, 'zh-CN'),
+  );
+
+  return { options, totalCount, unboundCount };
+}
+
+export function resolveNoteProjectKey(
+  note: NoteRecord,
+  options: readonly ProjectFilterOption[],
+): string {
+  const pid = note.projectId?.trim();
+  const rawWs = note.workspace?.trim();
+  if (!pid && !rawWs) return PROJECT_FILTER_NONE;
+
+  if (pid) {
+    const byId = options.find((opt) => opt.projectId === pid);
+    if (byId) return byId.value;
+  }
+
+  const noteKey = normalizeWorkspacePathKey(rawWs);
+  if (!noteKey) return PROJECT_FILTER_NONE;
+
+  for (const opt of options) {
+    if (opt.matchKeys.includes(noteKey)) return opt.value;
+  }
+
+  let bestAncestor: ProjectFilterOption | null = null;
+  for (const opt of options) {
+    if (opt.value && opt.value !== '/' && noteKey.startsWith(`${opt.value}/`)) {
+      if (!bestAncestor || opt.value.length > bestAncestor.value.length) {
+        bestAncestor = opt;
+      }
+    }
+  }
+  if (bestAncestor) return bestAncestor.value;
+
+  return noteKey;
+}
+
+export function matchesProjectFilter(
+  note: NoteRecord,
+  filterValue: string,
+  options: readonly ProjectFilterOption[],
+): boolean {
+  if (!filterValue) return true;
+  return resolveNoteProjectKey(note, options) === filterValue;
+}
+
+export function resolveWorkspaceFilterInput(
+  rawInput: string | undefined | null,
+  options: readonly ProjectFilterOption[],
+): string {
+  const trimmed = String(rawInput ?? '').trim();
+  if (!trimmed) return PROJECT_FILTER_ALL;
+  if (trimmed === PROJECT_FILTER_NONE) return PROJECT_FILTER_NONE;
+
+  const exactId = options.find((opt) => opt.value === trimmed || opt.projectId === trimmed);
+  if (exactId) return exactId.value;
+
+  const inputKey = normalizeWorkspacePathKey(trimmed);
+  for (const opt of options) {
+    if (opt.matchKeys.includes(inputKey)) return opt.value;
+  }
+
+  let bestAncestor: ProjectFilterOption | null = null;
+  for (const opt of options) {
+    if (opt.value && opt.value !== '/' && inputKey.startsWith(`${opt.value}/`)) {
+      if (!bestAncestor || opt.value.length > bestAncestor.value.length) {
+        bestAncestor = opt;
+      }
+    }
+  }
+  if (bestAncestor) return bestAncestor.value;
+
+  const lower = trimmed.toLowerCase();
+  const byName = options.find(
+    (opt) =>
+      opt.label.toLowerCase() === lower ||
+      leafFolderName(opt.workspacePath).toLowerCase() === lower,
+  );
+  if (byName) return byName.value;
+
+  return inputKey;
+}
