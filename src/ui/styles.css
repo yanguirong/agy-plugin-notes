@@ -1104,7 +1104,7 @@ select.field option {
 }
 
 .cardWrap:hover .pinMark,
-.cardWrap:focus-within .pinMark {
+.cardWrap:has(:focus-visible) .pinMark {
   opacity: 0.42;
   transform: scale(0.92);
   pointer-events: auto;
@@ -1298,7 +1298,7 @@ select.field option {
 }
 
 .cardWrap:hover .actions,
-.cardWrap:focus-within .actions {
+.cardWrap:has(:focus-visible) .actions {
   opacity: 1;
   transform: translate(0, -50%);
   pointer-events: auto;
@@ -1854,7 +1854,7 @@ button.chip:hover {
 }
 
 .cardWrap:hover .laneActions,
-.cardWrap:focus-within .laneActions,
+.cardWrap:has(:focus-visible) .laneActions,
 .cardWrap[data-busy='true'] .laneActions {
   opacity: 1;
   transform: none;
@@ -1902,13 +1902,13 @@ button.chip:hover {
 }
 
 .cardWrap:hover .runBtn.restSoft:not(:disabled),
-.cardWrap:focus-within .runBtn.restSoft:not(:disabled) {
+.cardWrap:has(:focus-visible) .runBtn.restSoft:not(:disabled) {
   background: var(--primary);
   color: var(--on-primary);
 }
 
 .cardWrap:hover .runBtn.restSoft:hover:not(:disabled),
-.cardWrap:focus-within .runBtn.restSoft:hover:not(:disabled) {
+.cardWrap:has(:focus-visible) .runBtn.restSoft:hover:not(:disabled) {
   background: color-mix(in srgb, var(--primary) 86%, var(--bg));
   color: var(--on-primary);
 }
