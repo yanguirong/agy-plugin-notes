@@ -849,6 +849,7 @@ export default function App() {
         note={liveEditorNote}
         initialDraft={editor.draft}
         defaultTitle={state.settings.defaultTitle}
+        defaultModel={state.settings.defaultModel}
         projects={state.projects}
         models={state.models}
         bridge={editorBridge}

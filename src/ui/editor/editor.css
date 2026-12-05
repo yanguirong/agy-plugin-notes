@@ -1735,18 +1735,17 @@
   margin-top: 2px;
 }
 
-/* ---------- Image Lightbox (double-click preview) ---------- */
+/* ---------- Image Lightbox (continuous zoom, pan, rotate, gallery) ---------- */
 
 .neLightboxOverlay {
   position: fixed;
   inset: 0;
   z-index: 400;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 52px 24px 24px;
-  background: rgba(10, 11, 14, 0.84);
-  backdrop-filter: blur(6px);
+  flex-direction: column;
+  background: rgba(10, 11, 14, 0.88);
+  backdrop-filter: blur(8px);
+  user-select: none;
   transition: opacity var(--dur-fast, 180ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
 }
 
@@ -1755,17 +1754,59 @@
   pointer-events: none;
 }
 
-.neLightboxBar {
+.neLightboxTop {
   position: fixed;
-  top: 14px;
-  right: 16px;
-  z-index: 402;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 403;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  pointer-events: none;
+}
+
+.neLightboxMeta {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
+  max-width: calc(100% - 56px);
+  pointer-events: auto;
+}
+
+.neLightboxCounter {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  background: rgba(24, 26, 32, 0.82);
+  color: #f0f1f5;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+}
+
+.neLightboxCaption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(24, 26, 32, 0.7);
+  color: rgba(240, 241, 245, 0.88);
+  font-size: 12px;
 }
 
 .neLightboxBtn {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1773,9 +1814,10 @@
   height: 34px;
   border-radius: 10px;
   border: 0.5px solid rgba(255, 255, 255, 0.16);
-  background: rgba(28, 30, 36, 0.82);
+  background: rgba(24, 26, 32, 0.84);
   color: #f0f1f5;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
   transition:
     background-color var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
     transform var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
@@ -1789,43 +1831,277 @@
   transform: scale(0.94);
 }
 
+.neLightboxBtn:focus-visible,
+.neLightboxNav:focus-visible,
+.neLightboxDockBtn:focus-visible,
+.neLightboxScaleBtn:focus-visible,
+.neLightboxTextBtn:focus-visible,
+.neLightboxRetryBtn:focus-visible {
+  outline: 2px solid var(--accent, #5ea2ff);
+  outline-offset: 2px;
+}
+
 .neLightboxStage {
-  display: flex;
+  position: relative;
+  flex: 1;
   width: 100%;
   height: 100%;
-  overflow: auto;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.neLightboxProbe {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.neLightboxTransformWrap {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.neLightboxStage[data-panning='true'] .neLightboxTransformWrap {
+  cursor: grabbing;
+}
+
+.neLightboxTransformContent {
+  will-change: transform;
+}
+
+.neLightboxFrame {
+  position: relative;
+  border-radius: 8px;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
 }
 
 .neLightboxImg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
   display: block;
-  margin: auto;
-  max-width: min(92vw, 1280px);
-  max-height: calc(100vh - 84px);
-  width: auto;
-  height: auto;
-  object-fit: contain;
-  border-radius: 10px;
-  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
-  cursor: zoom-in;
+  max-width: none;
+  max-height: none;
   user-select: none;
-  transition:
-    transform var(--dur-fast, 180ms) var(--ease-spring, cubic-bezier(0.32, 1.15, 0.56, 1)),
-    opacity var(--dur-fast, 180ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
+  pointer-events: none;
 }
 
-.neLightboxOverlay[data-state='open'] .neLightboxImg {
+.neLightboxOverlay[data-state='open'] .neLightboxStage {
   animation: neDialogIn var(--dur-fast, 180ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
-.neLightboxOverlay[data-state='closed'] .neLightboxImg {
+.neLightboxOverlay[data-state='closed'] .neLightboxStage {
   opacity: 0;
   transform: scale(0.96);
+  transition:
+    transform var(--dur-fast, 180ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
+    opacity var(--dur-fast, 180ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
 }
 
-.neLightboxStage[data-zoomed='true'] .neLightboxImg {
-  max-width: none;
-  max-height: none;
-  cursor: zoom-out;
+.neLightboxFallback {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 26px;
+  border-radius: 14px;
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(24, 26, 32, 0.86);
+  color: rgba(240, 241, 245, 0.9);
+  font-size: 13px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}
+
+.neLightboxRetryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f0f1f5;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.neLightboxRetryBtn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.neLightboxNav {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 403;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  background: rgba(24, 26, 32, 0.78);
+  color: #f0f1f5;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
+    transform var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.neLightboxNav.prev {
+  left: 16px;
+}
+
+.neLightboxNav.next {
+  right: 16px;
+}
+
+.neLightboxNav:hover {
+  background: rgba(46, 49, 58, 0.94);
+}
+
+.neLightboxNav:active {
+  transform: translateY(-50%) scale(0.93);
+}
+
+.neLightboxDock {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 403;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100vw - 24px);
+  padding: 5px 6px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  background: rgba(22, 24, 30, 0.88);
+  backdrop-filter: blur(12px);
+  color: #f0f1f5;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.neLightboxDockBtn,
+.neLightboxScaleBtn,
+.neLightboxTextBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #f0f1f5;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
+    color var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
+    transform var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.neLightboxDockBtn {
+  width: 30px;
+}
+
+.neLightboxScaleBtn {
+  min-width: 52px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.neLightboxTextBtn {
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.neLightboxDockBtn:hover:not(:disabled),
+.neLightboxScaleBtn:hover:not(:disabled),
+.neLightboxTextBtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.neLightboxDockBtn:active:not(:disabled),
+.neLightboxScaleBtn:active:not(:disabled),
+.neLightboxTextBtn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.neLightboxScaleBtn[data-active='true'],
+.neLightboxTextBtn[data-active='true'] {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.neLightboxDockBtn:disabled,
+.neLightboxScaleBtn:disabled,
+.neLightboxTextBtn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.neLightboxDockSep {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: rgba(255, 255, 255, 0.16);
+  flex: none;
+}
+
+@media (max-width: 520px) {
+  .neLightboxTop {
+    padding: 10px 12px;
+  }
+  .neLightboxCaption {
+    display: none;
+  }
+  .neLightboxNav {
+    width: 34px;
+    height: 34px;
+  }
+  .neLightboxNav.prev {
+    left: 10px;
+  }
+  .neLightboxNav.next {
+    right: 10px;
+  }
+  .neLightboxDock {
+    bottom: 12px;
+    padding: 4px 5px;
+    gap: 1px;
+  }
+  .neLightboxDockBtn {
+    width: 28px;
+    height: 28px;
+  }
+  .neLightboxScaleBtn {
+    min-width: 46px;
+    height: 28px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .neLightboxTextBtn {
+    height: 28px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .neLightboxDockSep {
+    margin: 0 2px;
+  }
 }
 
 @media (forced-colors: active) {
@@ -1863,8 +2139,15 @@
   .neAutoStatus,
   .neLightboxOverlay,
   .neLightboxBtn,
-  .neLightboxImg,
+  .neLightboxNav,
+  .neLightboxDockBtn,
+  .neLightboxScaleBtn,
+  .neLightboxTextBtn,
+  .neLightboxStage,
   .neRunToggle svg {
     transition-duration: 0.01ms !important;
+  }
+  .neLightboxOverlay[data-state='open'] .neLightboxStage {
+    animation: none !important;
   }
 }

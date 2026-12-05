@@ -65,8 +65,29 @@ const TAG_ZH: Record<string, string> = {
   recommended: '推荐',
 };
 
+export const HOST_DEFAULT_MODEL_LABEL = '跟随宿主默认';
+
 export function formatModelLabel(m: AgyModelOption): string {
   if (!m.tagTitle) return m.label;
   const tag = TAG_ZH[m.tagTitle.trim().toLowerCase()] ?? m.tagTitle.trim();
   return tag ? `${m.label} [${tag}]` : m.label;
+}
+
+export function resolveModelDisplayName(
+  modelId: string | undefined,
+  models?: ReadonlyArray<AgyModelOption>,
+): string {
+  const id = (modelId || '').trim();
+  if (!id) return '';
+  const hit = models?.find((m) => m.id === id);
+  if (hit) return hit.label;
+  return MODEL_OPTIONS.find((m) => m.value === id)?.label ?? id;
+}
+
+export function formatDefaultModelOptionLabel(
+  defaultModel: string | undefined,
+  models?: ReadonlyArray<AgyModelOption>,
+): string {
+  const name = resolveModelDisplayName(defaultModel, models);
+  return name ? `默认（${name}）` : '默认（跟随宿主）';
 }

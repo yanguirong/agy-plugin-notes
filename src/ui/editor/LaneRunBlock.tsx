@@ -25,6 +25,7 @@ export function LaneRunBlock({ run, expanded, onToggle, bridge }: LaneRunBlockPr
     const { ImageExt, FileExt } = buildMediaExtensions({
       getAsset: (ref) => bridgeRef.current?.getAsset(ref) ?? Promise.resolve(null),
       openFile: (ref, displayName) => bridgeRef.current?.openFile(ref, displayName) ?? Promise.resolve(),
+      onPreviewImage: (session) => bridgeRef.current?.onPreviewImage?.(session),
     });
     return buildNoteRichTextExtensions({ readonly: true, imageNode: ImageExt, fileNode: FileExt });
   }, []);

@@ -2,12 +2,13 @@ import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from '@tip
 import { Download, Eye, ImageOff, Loader2, Maximize2, Paperclip, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion } from '../components/motion';
+import { collectEditorImages, isDirectImageUrl, type LightboxSession } from './lightbox-utils';
 import { NoteFile, NoteImage } from './noteRichText';
 
 export interface MediaAssetBridge {
   getAsset(ref: string): Promise<{ dataUrl: string; mimeType: string; size: number } | null>;
   openFile(ref: string, displayName?: string): Promise<void>;
-  onPreviewImage?: (image: { src: string; alt: string }) => void;
+  onPreviewImage?: (session: LightboxSession) => void;
 }
 
 function clampPct(value: number, min = 15, max = 100): number {
@@ -21,13 +22,13 @@ function parseWidthPct(raw: unknown): number | null {
 }
 
 function createNoteImageNodeView(bridge: MediaAssetBridge) {
-  return function NoteImageView({ node, editor, selected, updateAttributes }: NodeViewProps) {
+  return function NoteImageView({ node, editor, selected, updateAttributes, getPos }: NodeViewProps) {
     const src = String(node.attrs.src ?? '');
     const alt = String(node.attrs.alt ?? '');
     const title = node.attrs.title ? String(node.attrs.title) : undefined;
     const savedWidth = typeof node.attrs.width === 'string' && node.attrs.width.trim() ? node.attrs.width.trim() : null;
 
-    const isDirect = src.startsWith('data:') || /^https?:\/\//iu.test(src) || src.startsWith('blob:');
+    const isDirect = isDirectImageUrl(src);
     const [resolvedUrl, setResolvedUrl] = useState<string | null>(isDirect ? src : null);
     const [loading, setLoading] = useState(!isDirect);
     const [missing, setMissing] = useState(false);
@@ -237,7 +238,17 @@ function createNoteImageNodeView(bridge: MediaAssetBridge) {
                 if (!resolvedUrl || !bridge.onPreviewImage) return;
                 e.preventDefault();
                 e.stopPropagation();
-                bridge.onPreviewImage({ src: resolvedUrl, alt });
+                const pos = typeof getPos === 'function' ? getPos() : undefined;
+                const session = collectEditorImages(editor.state.doc, {
+                  pos,
+                  rawSrc: src,
+                  resolvedUrl,
+                  alt,
+                  title,
+                });
+                if (session.images.length > 0) {
+                  bridge.onPreviewImage(session);
+                }
               }}
               onError={() => setMissing(true)}
             />

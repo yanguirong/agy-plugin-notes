@@ -27,7 +27,7 @@ import {
   scheduleBlockReason,
 } from '../src/server/schedule.ts';
 import { createBackgroundScheduler } from '../src/server/scheduler.ts';
-import { buildTaskDispatchMessage, createTaskDispatcher } from '../src/server/task-dispatch.ts';
+import { buildTaskDispatchMessage, createTaskDispatcher, resolveAgyDispatchModel } from '../src/server/task-dispatch.ts';
 import { createWebdavSync } from '../src/server/webdav-sync.ts';
 
 function makeTempDir(prefix) {
@@ -248,13 +248,20 @@ test('project-resolver: decodes Windows URIs, filters sidecars, and resolves wor
 
     const exact = await resolver.resolveWorkspaceToProject('d:\\projects\\DEMO-WEB-APP');
     assert.equal(exact.projectId, 'e2994f91-0f9c-4d3a-bf2c-062d6b69195b');
+    assert.equal(exact.workspacePath, 'D:\\projects\\demo-web-app');
+
+    const bare = await resolver.resolveWorkspaceToProject('demo-web-app');
+    assert.equal(bare.projectId, 'e2994f91-0f9c-4d3a-bf2c-062d6b69195b');
+    assert.equal(bare.workspacePath, 'D:\\projects\\demo-web-app');
 
     const sub = await resolver.resolveWorkspaceToProject('D:\\projects\\demo-web-app\\src\\views');
     assert.equal(sub.projectId, 'e2994f91-0f9c-4d3a-bf2c-062d6b69195b');
+    assert.equal(sub.workspacePath, 'D:\\projects\\demo-web-app\\src\\views');
 
-    const envMatch = await resolver.resolveWorkspaceToProject('C:\\worktrees\\demo-web-app\\wt');
+    const envMatch = await resolver.resolveWorkspaceToProject('c:/worktrees/demo-web-app/wt/');
     assert.equal(envMatch.projectId, 'e2994f91-0f9c-4d3a-bf2c-062d6b69195b');
     assert.equal(envMatch.environmentId, 'env-wt-1');
+    assert.equal(envMatch.workspacePath, 'C:\\worktrees\\demo-web-app\\wt');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -596,6 +603,128 @@ test('mcp-tools: verifies ui:// resource, open_notes_board (<4KB), 8 notes_* too
       arguments: { note_id: noteId },
     });
     assert.equal(delRes.structuredContent.deleted, true);
+
+    await Promise.all([client.close(), server.close()]);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('mcp-tools: notes_create canonicalizes agent workspace paths & resolves projectId, and dispatch model fallback order', async () => {
+  assert.equal(resolveAgyDispatchModel('MODEL_NOTE', 'MODEL_DEFAULT'), 'MODEL_NOTE');
+  assert.equal(resolveAgyDispatchModel(undefined, 'MODEL_DEFAULT'), 'MODEL_DEFAULT');
+  assert.equal(resolveAgyDispatchModel('', 'MODEL_DEFAULT'), 'MODEL_DEFAULT');
+  assert.equal(resolveAgyDispatchModel(undefined, ''), undefined);
+
+  const tmp = makeTempDir('agy-notes-ws-canon-');
+  try {
+    const pluginRoot = path.join(tmp, 'plugin');
+    const dataDir = path.join(tmp, 'data');
+    const projectsDir = path.join(tmp, 'projects');
+    mkdirSync(path.join(pluginRoot, 'dist'), { recursive: true });
+    mkdirSync(projectsDir, { recursive: true });
+    writeFileSync(path.join(pluginRoot, 'dist', 'app.html'), '<!doctype html><html><body>OK</body></html>');
+    writeFileSync(
+      path.join(projectsDir, 'p1.json'),
+      JSON.stringify({
+        id: 'proj-notes',
+        name: 'agy-plugin-notes',
+        projectResources: {
+          resources: [
+            { gitFolder: { folderUri: 'file:///d%3A/Development/Projects/agy-plugin-notes' } },
+          ],
+        },
+        environments: {
+          environments: [
+            {
+              id: 'env-wt-1',
+              name: 'wt',
+              resources: { resources: [{ folderUri: 'file:///c%3A/worktrees/notes-wt' }] },
+            },
+          ],
+        },
+      }),
+    );
+
+    const assetStore = createAssetStore(path.join(dataDir, 'assets'));
+    const noteStore = createNoteStore({ dataDir, assetStore });
+    await noteStore.init();
+
+    const projectResolver = createProjectResolver({ projectsDir, platform: 'win32' });
+    const dispatcher = createTaskDispatcher({ noteStore, assetStore, lsClient: null, projectResolver });
+    const webdavSync = createWebdavSync({ dataDir, noteStore });
+    const dshImporter = {
+      detect: () => detectDshNotes(noteStore, path.join(tmp, 'no-dsh')),
+      importAll: () => importFromDsh({ noteStore, assetStore, dshHome: path.join(tmp, 'no-dsh') }),
+    };
+
+    const server = createNotesMcpServer({
+      pluginRoot,
+      noteStore,
+      assetStore,
+      projectResolver,
+      taskDispatcher: dispatcher,
+      webdavSync,
+      dshImporter,
+      getSchedulerStatus: () => ({ isLeader: true, activeRunCount: 0, lastTickAt: null }),
+    });
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '1.0.0' }, { capabilities: {} });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    // Lowercase drive letter (Windows Active Workspaces format) -> canonical project path & projectId
+    const createdLower = await client.callTool({
+      name: 'notes_create',
+      arguments: {
+        title: 'Lower drive task',
+        text: 'Body',
+        laneStatus: 'todo',
+        workspace: 'd:\\Development\\Projects\\agy-plugin-notes',
+      },
+    });
+    assert.equal(createdLower.structuredContent.workspace, 'D:\\Development\\Projects\\agy-plugin-notes');
+    assert.equal(createdLower.structuredContent.projectId, 'proj-notes');
+
+    // Forward slashes + trailing slash -> canonical project path & projectId
+    const createdSlash = await client.callTool({
+      name: 'notes_create',
+      arguments: {
+        title: 'Slash task',
+        text: 'Body',
+        laneStatus: 'todo',
+        workspace: 'D:/Development/Projects/agy-plugin-notes/',
+      },
+    });
+    assert.equal(createdSlash.structuredContent.workspace, 'D:\\Development\\Projects\\agy-plugin-notes');
+    assert.equal(createdSlash.structuredContent.projectId, 'proj-notes');
+
+    // Bare project name -> full canonical project path & projectId
+    const createdBare = await client.callTool({
+      name: 'notes_create',
+      arguments: {
+        title: 'Bare name task',
+        text: 'Body',
+        laneStatus: 'todo',
+        workspace: 'agy-plugin-notes',
+      },
+    });
+    assert.equal(createdBare.structuredContent.workspace, 'D:\\Development\\Projects\\agy-plugin-notes');
+    assert.equal(createdBare.structuredContent.projectId, 'proj-notes');
+
+    // Worktree environment -> canonical env path + projectId + lane.environmentId
+    const createdWt = await client.callTool({
+      name: 'notes_create',
+      arguments: {
+        title: 'Worktree task',
+        text: 'Body',
+        laneStatus: 'todo',
+        workspace: 'c:/worktrees/notes-wt/',
+      },
+    });
+    assert.equal(createdWt.structuredContent.workspace, 'C:\\worktrees\\notes-wt');
+    assert.equal(createdWt.structuredContent.projectId, 'proj-notes');
+    assert.equal(createdWt.structuredContent.lane.environmentId, 'env-wt-1');
 
     await Promise.all([client.close(), server.close()]);
   } finally {
