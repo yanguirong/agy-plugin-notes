@@ -2906,7 +2906,13 @@ button.chip:hover {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
-  .dateInput:focus-visible {
+  .dateInput:focus-visible,
+  .csTrigger:focus-visible,
+  .csOption:focus-visible,
+  .mpRow:focus-visible,
+  .mpSubItem:focus-visible,
+  .dpCell:focus-visible,
+  .tpCell:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }
@@ -3228,4 +3234,793 @@ button.chip:hover {
     bottom: 12px;
     width: auto;
   }
+}
+
+/* ==========================================================================
+   Custom Floating Pickers (Select, 2-Level Model Picker, Date & Time Picker)
+   ========================================================================== */
+
+.fpMenu {
+  position: fixed;
+  z-index: 310;
+  padding: 5px;
+  border-radius: 12px;
+  border: 0.5px solid var(--border-2);
+  background: var(--pop);
+  color: var(--label-1);
+  box-shadow: var(--shadow-pop);
+  max-height: var(--fp-max-h, 340px);
+  display: flex;
+  flex-direction: column;
+  transform-origin: top left;
+  transition:
+    opacity var(--dur-micro) var(--ease-snappy),
+    transform var(--dur-micro) var(--ease-snappy);
+}
+
+.fpMenu[data-placement='top'] {
+  transform-origin: bottom left;
+}
+
+.fpMenu[data-state='open'] {
+  animation: fpPopIn var(--dur-fast) var(--ease-out) both;
+}
+
+.fpMenu[data-placement='top'][data-state='open'] {
+  animation: fpPopInUp var(--dur-fast) var(--ease-out) both;
+}
+
+.fpMenu[data-state='closed'] {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.96);
+  pointer-events: none;
+}
+
+.fpMenu[data-placement='top'][data-state='closed'] {
+  transform: translateY(4px) scale(0.96);
+}
+
+@keyframes fpPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
+
+@keyframes fpPopInUp {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+}
+
+.fpSep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-1);
+  flex: none;
+}
+
+/* ---------- CustomSelect ---------- */
+
+.csTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: 29px;
+  padding: 0 8px 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-2);
+  background: var(--field);
+  color: var(--label-1);
+  font-size: 12.5px;
+  text-align: left;
+  outline: none;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-micro) var(--ease-snappy),
+    background-color var(--dur-micro) var(--ease-snappy),
+    box-shadow var(--dur-fast) var(--ease-out),
+    color var(--dur-micro) var(--ease-snappy);
+}
+
+.csTrigger[data-size='md'] {
+  height: 32px;
+  padding: 0 9px 0 10px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+.csTrigger[data-size='compact'] {
+  width: auto;
+  height: 24px;
+  padding: 0 6px 0 8px;
+  border-radius: 7px;
+  border-width: 0.5px;
+  background: var(--raised);
+  font-size: 11.5px;
+  gap: 4px;
+}
+
+.csTrigger:hover:not(:disabled) {
+  border-color: var(--border-3);
+  background: color-mix(in srgb, var(--hover) 70%, var(--field));
+}
+
+.csTrigger[data-size='compact']:hover:not(:disabled) {
+  background: var(--active);
+}
+
+.csTrigger:focus-visible,
+.csTrigger[data-open='true'] {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.csTrigger[data-error='true'] {
+  border-color: var(--danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 40%, transparent);
+}
+
+.csTrigger[data-placeholder='true'] {
+  color: var(--label-3);
+}
+
+.csTrigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.csTriggerLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.csLeadIcon,
+.csOptIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--label-3);
+}
+
+.csChevron {
+  flex: none;
+  color: var(--label-3);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.csTrigger[data-open='true'] .csChevron {
+  transform: rotate(180deg);
+}
+
+.csList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  max-height: calc(var(--fp-max-h, 340px) - 10px);
+}
+
+.csOptGroup {
+  display: flex;
+  flex-direction: column;
+}
+
+.csOption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-block-size: 30px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--label-1);
+  transition:
+    background-color var(--dur-micro) var(--ease-snappy),
+    color var(--dur-micro) var(--ease-snappy);
+}
+
+.csOption:hover:not(:disabled),
+.csOption:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.csOption:focus-visible {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.csOption[aria-selected='true'] {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  font-weight: 600;
+}
+
+.csOption[aria-selected='true'] .csOptIcon {
+  color: var(--accent);
+}
+
+.csOption[data-muted='true']:not([aria-selected='true']) {
+  color: var(--label-3);
+}
+
+.csOptLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csOptHint {
+  flex: none;
+  font-size: 11px;
+  color: var(--label-3);
+}
+
+.csOptCheck {
+  flex: none;
+  color: var(--accent);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity var(--dur-micro) var(--ease-snappy),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.csOptCheck[data-visible='true'] {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* ---------- 2-Level Model Picker (AGY-aligned) ---------- */
+
+.mpTriggerIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.mpTriggerText {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.mpTriggerFamily {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mpTriggerVariant {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--label-3);
+}
+
+.mpPopover {
+  padding: 6px;
+}
+
+.mpMenuBody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(var(--fp-max-h, 360px) - 12px);
+}
+
+.mpSectionHead {
+  padding: 3px 9px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--label-3);
+  letter-spacing: 0.01em;
+  user-select: none;
+  flex: none;
+}
+
+.mpList,
+.mpSubList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.mpRow,
+.mpSubItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-block-size: 32px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--label-1);
+  transition:
+    background-color var(--dur-micro) var(--ease-snappy),
+    color var(--dur-micro) var(--ease-snappy);
+}
+
+.mpRow:hover:not(:disabled),
+.mpRow:focus-visible,
+.mpRow[data-subopen='true'],
+.mpSubItem:hover:not(:disabled),
+.mpSubItem:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.mpRow:focus-visible,
+.mpSubItem:focus-visible {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.mpRow[data-selected='true'],
+.mpRow[aria-checked='true'],
+.mpSubItem[aria-checked='true'] {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+.mpRow[data-selected='true'] .mpFamily,
+.mpRow[aria-checked='true'] .mpFamily,
+.mpSubItem[aria-checked='true'] .mpSubLabel {
+  font-weight: 600;
+}
+
+.mpBrandSlot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.mpBrandSvg {
+  display: block;
+  flex: none;
+}
+
+.mpBrandMuted {
+  color: var(--label-3);
+}
+
+.mpRowMain {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.mpFamily {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.mpVariantHint {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--label-3);
+  white-space: nowrap;
+}
+
+.mpVariantHint[data-active='true'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.mpSubChevron {
+  flex: none;
+  color: var(--label-3);
+  transition: transform var(--dur-micro) var(--ease-snappy), color var(--dur-micro) var(--ease-snappy);
+}
+
+.mpRow:hover .mpSubChevron,
+.mpRow[data-subopen='true'] .mpSubChevron {
+  color: var(--label-1);
+  transform: translateX(1px);
+}
+
+.mpSubPopover {
+  z-index: 312;
+  min-width: 164px;
+  max-width: 224px;
+  padding: 6px;
+  transform-origin: top left;
+}
+
+.mpSubPopover[data-side='left'] {
+  transform-origin: top right;
+}
+
+.mpSubPopover[data-state='open'] {
+  animation: mpSubIn var(--dur-micro) var(--ease-out) both;
+}
+
+.mpSubPopover[data-side='left'][data-state='open'] {
+  animation: mpSubInLeft var(--dur-micro) var(--ease-out) both;
+}
+
+.mpSubPopover[data-state='closed'] {
+  opacity: 0;
+  transform: translateX(-4px) scale(0.97);
+  pointer-events: none;
+}
+
+.mpSubPopover[data-side='left'][data-state='closed'] {
+  transform: translateX(4px) scale(0.97);
+}
+
+@keyframes mpSubIn {
+  from {
+    opacity: 0;
+    transform: translateX(-4px) scale(0.97);
+  }
+}
+
+@keyframes mpSubInLeft {
+  from {
+    opacity: 0;
+    transform: translateX(4px) scale(0.97);
+  }
+}
+
+.mpSubLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mpInlineSub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mpBackBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-block-size: 30px;
+  padding: 4px 7px;
+  margin-bottom: 4px;
+  border-radius: 8px;
+  border-bottom: 0.5px solid var(--border-1);
+  color: var(--label-2);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color var(--dur-micro) var(--ease-snappy), color var(--dur-micro) var(--ease-snappy);
+}
+
+.mpBackBtn:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+
+.mpBackLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+/* ---------- Custom Date & Time Picker ---------- */
+
+.dpTriggerWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.dpTrigger {
+  font-variant-numeric: tabular-nums;
+}
+
+.dpTriggerWrap:has(.dpClearBtn) .dpTrigger {
+  padding-right: 44px;
+}
+
+.dpValueText {
+  font-variant-numeric: tabular-nums;
+}
+
+.dpIcon {
+  flex: none;
+  color: var(--label-3);
+}
+
+.dpTriggerWrap:has(.dpClearBtn) .dpIcon {
+  position: absolute;
+  right: 8px;
+  pointer-events: none;
+}
+
+.dpClearBtn {
+  position: absolute;
+  right: 25px;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--label-3);
+  transition: background-color var(--dur-micro) var(--ease-snappy), color var(--dur-micro) var(--ease-snappy);
+}
+
+.dpClearBtn:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+
+.dpPopover {
+  padding: 10px;
+  gap: 6px;
+  user-select: none;
+}
+
+.dpHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dpMonthLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.dpWeekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  padding-top: 2px;
+}
+
+.dpWeekday {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--label-3);
+  line-height: 20px;
+}
+
+.dpGrid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.dpCell {
+  display: inline-grid;
+  place-items: center;
+  height: 29px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-1);
+  transition:
+    background-color var(--dur-micro) var(--ease-snappy),
+    color var(--dur-micro) var(--ease-snappy),
+    transform var(--dur-micro) var(--ease-snappy);
+}
+
+.dpCell:hover {
+  background: var(--hover);
+}
+
+.dpCell:active {
+  transform: scale(0.93);
+}
+
+.dpCell[data-outside='true'] {
+  color: var(--label-4);
+  opacity: 0.55;
+}
+
+.dpCell[data-today='true'] {
+  box-shadow: inset 0 0 0 1px var(--business);
+  color: var(--business);
+  font-weight: 600;
+}
+
+.dpCell[aria-selected='true'] {
+  background: var(--accent);
+  color: var(--on-primary);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.dpCell[aria-selected='true']:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--bg));
+}
+
+.dpTimeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--border-1);
+}
+
+.dpTimeLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.dpTimeControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dpTimeInput {
+  width: 44px;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: 7px;
+  border: 1px solid var(--border-2);
+  background: var(--field);
+  color: var(--label-1);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+}
+
+.dpTimeInput:focus {
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.dpTimeColon {
+  font-weight: 600;
+  color: var(--label-3);
+}
+
+.dpFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--border-1);
+}
+
+.dpFootRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dpFootBtn {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--label-2);
+  transition: background-color var(--dur-micro) var(--ease-snappy), color var(--dur-micro) var(--ease-snappy);
+}
+
+.dpFootBtn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--label-1);
+}
+
+.dpFootBtn.is-accent {
+  color: var(--accent);
+}
+
+.dpFootBtn.is-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+}
+
+.dpFootBtn.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 88%, var(--bg));
+  color: var(--on-primary);
+}
+
+/* ---------- Custom Time Picker ---------- */
+
+.tpPopover {
+  padding: 8px;
+  gap: 6px;
+  user-select: none;
+}
+
+.tpHead {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--label-3);
+}
+
+.tpCols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  height: 176px;
+}
+
+.tpCol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--lane);
+  border: 0.5px solid var(--border-1);
+}
+
+.tpCell {
+  flex: none;
+  height: 26px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-2);
+  transition: background-color var(--dur-micro) var(--ease-snappy), color var(--dur-micro) var(--ease-snappy);
+}
+
+.tpCell:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+
+.tpCell[aria-selected='true'] {
+  background: var(--accent);
+  color: var(--on-primary);
+  font-weight: 600;
 }

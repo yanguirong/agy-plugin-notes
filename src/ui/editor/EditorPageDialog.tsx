@@ -7,7 +7,11 @@ import type {
   TaskStatus,
 } from '../../shared/types';
 import { normalizeModelIdentifier } from '../../shared/constants';
-import { resolveProjectIdForWorkspace, resolveWorkspaceSelectState } from '../../shared/project-filter';
+import {
+  resolveDefaultTaskWorkspace,
+  resolveProjectIdForWorkspace,
+  resolveWorkspaceSelectState,
+} from '../../shared/project-filter';
 import {
   AlertTriangle,
   Check,
@@ -21,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { closeTopFloatingPicker } from '../components/FloatingPopover';
 import { fmtDate, fmtTime, folderNameOf } from '../components/format';
 import { useDialogFocus, useDismiss, usePresence } from '../components/motion';
 import { COLOR_META, colorMeta } from '../components/tokens';
@@ -526,6 +531,7 @@ function EditorSession({
       setLightboxSession(null);
       return;
     }
+    if (closeTopFloatingPicker()) return;
     if (wsPopOpen) {
       setWsPopOpen(false);
       return;
@@ -567,6 +573,7 @@ function EditorSession({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        if (closeTopFloatingPicker(e)) return;
         requestClose();
       }
     };
@@ -730,8 +737,15 @@ function EditorSession({
                     const checked = e.target.checked;
                     setWsPopOpen(false);
                     setTaskOn(checked);
-                    if (checked) setSheetOpen(true);
-                    else setWorkspaceError(false);
+                    if (checked) {
+                      if (!workspace.trim()) {
+                        const sole = resolveDefaultTaskWorkspace(projects, '');
+                        if (sole) setWorkspace(sole);
+                      }
+                      setSheetOpen(true);
+                    } else {
+                      setWorkspaceError(false);
+                    }
                     touchAutoSave();
                   }}
                 />

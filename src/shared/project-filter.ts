@@ -369,6 +369,26 @@ export function resolveWorkspaceSelectState(
   return { options, selectedValue };
 }
 
+/**
+ * Resolves the default workspace for a newly created task note.
+ *
+ * - If the user currently has a specific project filter active, pre-fill that workspace.
+ * - Else if only one deduplicated project exists overall, pre-fill that unambiguous workspace.
+ * - Otherwise leave empty (`''`) so multi-project users intentionally choose a workspace
+ *   instead of silently defaulting to whichever project sorts first alphabetically.
+ */
+export function resolveDefaultTaskWorkspace(
+  projects: readonly AgyProjectOption[],
+  filteredWorkspace?: string | null,
+): string {
+  const filtered = (filteredWorkspace ?? '').trim();
+  if (filtered) {
+    return resolveWorkspaceSelectState(projects, filtered).selectedValue || filtered;
+  }
+  const { options } = resolveWorkspaceSelectState(projects, '');
+  return options.length === 1 ? options[0].path : '';
+}
+
 export function resolveProjectIdForWorkspace(
   projects: readonly AgyProjectOption[],
   workspace: string | undefined | null,

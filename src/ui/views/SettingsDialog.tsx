@@ -24,9 +24,11 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { closeTopFloatingPicker } from '../components/FloatingPopover';
 import { fmtFull } from '../components/format';
+import { ModelPicker } from '../components/ModelPicker';
 import { useDialogFocus, usePresence } from '../components/motion';
-import { HOST_DEFAULT_MODEL_LABEL, formatModelLabel } from '../components/tokens';
+import { HOST_DEFAULT_MODEL_LABEL } from '../components/tokens';
 import {
   INSTALL_PROGRESS_LABELS,
   compareSemver,
@@ -196,6 +198,7 @@ export function SettingsDialog({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
+        if (closeTopFloatingPicker(e)) return;
         if (isDirtyRef.current) setDirtyConfirmOpen(true);
         else onClose();
       }
@@ -528,26 +531,16 @@ export function SettingsDialog({
                 </div>
                 <div className="formRow">
                   <label htmlFor="s-def-model">默认派发模型</label>
-                  <span className="selectWrap">
-                    <select
-                      id="s-def-model"
-                      className="field"
-                      title="新建或未单独指定模型的任务将使用此模型；选择「跟随宿主默认」时由 Antigravity 宿主决定"
-                      value={defaultModel}
-                      onChange={(e) => setDefaultModel(e.target.value)}
-                    >
-                      <option value="">{HOST_DEFAULT_MODEL_LABEL}</option>
-                      {models.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {formatModelLabel(m)}
-                        </option>
-                      ))}
-                      {defaultModel && !models.some((m) => m.id === defaultModel) ? (
-                        <option value={defaultModel}>{defaultModel}（不在当前目录）</option>
-                      ) : null}
-                    </select>
-                    <ChevronDown size={13} className="selectChevron" aria-hidden="true" />
-                  </span>
+                  <ModelPicker
+                    id="s-def-model"
+                    size="md"
+                    ariaLabel="默认派发模型"
+                    title="新建或未单独指定模型的任务将使用此模型；选择「跟随宿主默认」时由 Antigravity 宿主决定"
+                    value={defaultModel}
+                    models={models}
+                    defaultOptionLabel={HOST_DEFAULT_MODEL_LABEL}
+                    onChange={(next) => setDefaultModel(next)}
+                  />
                 </div>
               </div>
 

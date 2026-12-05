@@ -1,15 +1,27 @@
 import type { AgyModelOption, AgyProjectOption, NoteRun, NoteSchedule, ScheduleMode, TaskStatus } from '../../shared/types';
 import { resolveWorkspaceSelectState } from '../../shared/project-filter';
-import { AlarmClock, CalendarDays, ChevronDown, ChevronRight, ChevronRightCircle, Folder, Loader2, Play, RefreshCw, RotateCcw } from 'lucide-react';
+import {
+  AlarmClock,
+  CalendarDays,
+  ChevronRight,
+  ChevronRightCircle,
+  Folder,
+  Loader2,
+  Play,
+  RefreshCw,
+  RotateCcw,
+} from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
-import { fmtCountdown, fmtDate, fmtFull, fromDateInput, toDateInput } from '../components/format';
+import { CustomSelect, type CustomSelectOption } from '../components/CustomSelect';
+import { DatePicker, TimePicker } from '../components/DateTimePicker';
+import { fmtCountdown, fmtFull } from '../components/format';
+import { ModelPicker } from '../components/ModelPicker';
 import { useNow, usePresence } from '../components/motion';
 import { nextFireAt } from '../components/schedule';
 import {
   LANES,
-  MODEL_OPTIONS,
+  MODEL_FALLBACK,
   formatDefaultModelOptionLabel,
-  formatModelLabel,
   laneLabel,
   resolveModelDisplayName,
 } from '../components/tokens';
@@ -18,28 +30,6 @@ import type { MediaAssetBridge } from './NoteMediaViews';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'] as const;
 const SOFT_GATED: TaskStatus[] = ['backlog', 'done', 'failed'];
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-function toDatetimeLocal(ts: number | undefined): string {
-  if (!ts) return '';
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-function fromDatetimeLocal(value: string): number | undefined {
-  if (!value) return undefined;
-  const ts = new Date(value).getTime();
-  return Number.isFinite(ts) ? ts : undefined;
-}
-
-function endOfLocalDay(dateStr: string): number | undefined {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(dateStr);
-  if (!m) return undefined;
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999).getTime();
-}
 
 export function defaultScheduleEndAt(now = Date.now()): number {
   const d = new Date(now + 30 * 86_400_000);
@@ -152,29 +142,65 @@ export function TaskSheet({
     () => resolveWorkspaceSelectState(projects, workspace),
     [projects, workspace],
   );
-  const modelOptions = useMemo(() => {
-    if (models && models.length > 0) {
-      return models.map((m) => ({
-        value: m.id,
-        label: formatModelLabel(m),
-      }));
-    }
-    return MODEL_OPTIONS.filter((m) => m.value !== '').map((m) => ({
-      value: m.value,
-      label: m.label,
-    }));
-  }, [models]);
-  const knownModel = modelValue === '' || modelOptions.some((m) => m.value === modelValue);
+  const statusSelectOptions = useMemo<CustomSelectOption[]>(
+    () => LANES.map((l) => ({ value: l.status, label: l.label, dot: l.dot })),
+    [],
+  );
+  const workspaceSelectOptions = useMemo<CustomSelectOption[]>(
+    () => [
+      {
+        value: '',
+        label: '请选择工作区…',
+        muted: true,
+        dividerAfter: workspaceOpts.length > 0,
+      },
+      ...workspaceOpts.map((opt) => ({
+        value: opt.path,
+        label: opt.label,
+        title: opt.path,
+        icon: <Folder size={13} />,
+      })),
+    ],
+    [workspaceOpts],
+  );
+  const schedModeOptions = useMemo<CustomSelectOption[]>(
+    () => [
+      { value: 'once', label: '一次性' },
+      { value: 'interval', label: '固定间隔' },
+      { value: 'daily', label: '每天' },
+      { value: 'weekly', label: '每周' },
+      { value: 'monthly', label: '每月' },
+    ],
+    [],
+  );
+  const intervalUnitOptions = useMemo<CustomSelectOption[]>(
+    () => [
+      { value: 'min', label: '分钟' },
+      { value: 'hour', label: '小时' },
+    ],
+    [],
+  );
+  const expiryOptions = useMemo<CustomSelectOption[]>(
+    () => [
+      { value: 'forever', label: '长期有效' },
+      { value: 'until', label: '到期停用' },
+    ],
+    [],
+  );
+  const effectiveModels = useMemo(
+    () => (models && models.length > 0 ? models : MODEL_FALLBACK),
+    [models],
+  );
   const defaultModelName = useMemo(
-    () => resolveModelDisplayName(defaultModel, models),
-    [defaultModel, models],
+    () => resolveModelDisplayName(defaultModel, effectiveModels),
+    [defaultModel, effectiveModels],
   );
   const defaultModelOptionLabel = useMemo(
-    () => formatDefaultModelOptionLabel(defaultModel, models),
-    [defaultModel, models],
+    () => formatDefaultModelOptionLabel(defaultModel, effectiveModels),
+    [defaultModel, effectiveModels],
   );
   const modelSelectTitle = modelValue
-    ? `当前任务已单独指定模型：${resolveModelDisplayName(modelValue, models)}`
+    ? `当前任务已单独指定模型：${resolveModelDisplayName(modelValue, effectiveModels)}`
     : defaultModelName
       ? `当前跟随设置默认派发模型：${defaultModelName}（修改全局设置后会同步生效）`
       : '当前跟随 Antigravity 宿主默认模型';
@@ -254,22 +280,13 @@ export function TaskSheet({
               {laneLabel(taskStatus) || '进行中'}
             </span>
           ) : (
-            <span className="neSelectWrap">
-              <select
-                className="neInlineSelect"
-                aria-label="任务状态"
-                value={taskStatus}
-                disabled={disabled}
-                onChange={(e) => onStatusChange(e.target.value as TaskStatus)}
-              >
-                {LANES.map((l) => (
-                  <option key={l.status} value={l.status}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={12} className="neSelectChevron" aria-hidden="true" />
-            </span>
+            <CustomSelect
+              ariaLabel="任务状态"
+              value={taskStatus}
+              options={statusSelectOptions}
+              disabled={disabled}
+              onChange={(v) => onStatusChange(v as TaskStatus)}
+            />
           )}
         </div>
 
@@ -279,24 +296,16 @@ export function TaskSheet({
             <Folder size={12} aria-hidden="true" />
             工作区
           </span>
-          <span className="neSelectWrap">
-            <select
-              className="neInlineSelect"
-              aria-label="任务执行工作区"
-              title={selectedWorkspace || workspace || '选择任务执行工作区'}
-              value={selectedWorkspace}
-              disabled={disabled}
-              onChange={(e) => onWorkspaceChange(e.target.value)}
-            >
-              <option value="">请选择工作区…</option>
-              {workspaceOpts.map((opt) => (
-                <option key={opt.path} value={opt.path} title={opt.path}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={12} className="neSelectChevron" aria-hidden="true" />
-          </span>
+          <CustomSelect
+            ariaLabel="任务执行工作区"
+            title={selectedWorkspace || workspace || '选择任务执行工作区'}
+            value={selectedWorkspace}
+            options={workspaceSelectOptions}
+            placeholder="请选择工作区…"
+            disabled={disabled}
+            error={workspaceError}
+            onChange={(v) => onWorkspaceChange(v)}
+          />
           {workspaceError ? <span className="neFieldErr">任务必须选一个工作区才能执行</span> : null}
         </div>
 
@@ -306,40 +315,29 @@ export function TaskSheet({
             <CalendarDays size={12} aria-hidden="true" />
             截止日期
           </span>
-          <input
-            type="date"
-            className="neSheetInput"
-            aria-label="截止日期"
-            value={toDateInput(dueAt)}
+          <DatePicker
+            ariaLabel="截止日期"
+            value={dueAt}
+            valueMode="start-of-day"
+            clearable
             disabled={disabled}
-            onChange={(e) => onDueAtChange(fromDateInput(e.target.value))}
+            onChange={(next) => onDueAtChange(next)}
           />
         </div>
 
         {/* 模型 */}
         <div className="neSheetField">
           <span className="neSheetFieldLabel">模型</span>
-          <span className="neSelectWrap">
-            <select
-              className="neInlineSelect"
-              aria-label="任务执行模型"
-              title={modelSelectTitle}
-              value={modelValue}
-              disabled={disabled}
-              onChange={(e) => onModelChange(e.target.value)}
-            >
-              <option value="">{defaultModelOptionLabel}</option>
-              {modelOptions.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-              {modelValue && !knownModel ? (
-                <option value={modelValue}>{`${modelValue}（不在当前目录）`}</option>
-              ) : null}
-            </select>
-            <ChevronDown size={12} className="neSelectChevron" aria-hidden="true" />
-          </span>
+          <ModelPicker
+            ariaLabel="任务执行模型"
+            title={modelSelectTitle}
+            value={modelValue}
+            models={effectiveModels}
+            defaultOptionLabel={defaultModelOptionLabel}
+            resolvedDefaultModelId={defaultModel}
+            disabled={disabled}
+            onChange={(next) => onModelChange(next)}
+          />
         </div>
 
         <div className="neSheetDivider" />
@@ -389,32 +387,23 @@ export function TaskSheet({
           {schedPresence.mounted && sched ? (
             <div className="neCollapse" data-open={schedPresence.state === 'open' ? 'true' : 'false'}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 2 }}>
-                <span className="neSelectWrap">
-                  <select
-                    className="neInlineSelect"
-                    aria-label="定时周期"
-                    value={sched.mode}
-                    disabled={disabled}
-                    onChange={(e) => updateSchedule(makeScheduleDraft(e.target.value as ScheduleMode, sched))}
-                  >
-                    <option value="once">一次性</option>
-                    <option value="interval">固定间隔</option>
-                    <option value="daily">每天</option>
-                    <option value="weekly">每周</option>
-                    <option value="monthly">每月</option>
-                  </select>
-                  <ChevronDown size={12} className="neSelectChevron" aria-hidden="true" />
-                </span>
+                <CustomSelect
+                  ariaLabel="定时周期"
+                  value={sched.mode}
+                  options={schedModeOptions}
+                  disabled={disabled}
+                  onChange={(v) => updateSchedule(makeScheduleDraft(v as ScheduleMode, sched))}
+                />
 
                 {sched.mode === 'once' ? (
-                  <input
-                    type="datetime-local"
-                    className="neSheetInput"
-                    aria-label="单次执行时间"
-                    value={toDatetimeLocal(sched.at)}
+                  <DatePicker
+                    ariaLabel="单次执行时间"
+                    value={sched.at ?? null}
+                    valueMode="datetime"
+                    clearable={false}
+                    placeholder="选择执行时间"
                     disabled={disabled}
-                    onChange={(e) => {
-                      const at = fromDatetimeLocal(e.target.value);
+                    onChange={(at) => {
                       if (at) updateSchedule({ ...sched, at });
                     }}
                   />
@@ -436,35 +425,27 @@ export function TaskSheet({
                         updateSchedule({ ...sched, everyMin });
                       }}
                     />
-                    <span className="neSelectWrap">
-                      <select
-                        className="neInlineSelect"
-                        aria-label="间隔单位"
-                        value={intervalUnit}
-                        disabled={disabled}
-                        onChange={(e) => {
-                          const unit = e.target.value as 'min' | 'hour';
-                          setIntervalUnit(unit);
-                          const everyMin = unit === 'hour' ? intervalDisplay * 60 : intervalDisplay;
-                          updateSchedule({ ...sched, everyMin });
-                        }}
-                      >
-                        <option value="min">分钟</option>
-                        <option value="hour">小时</option>
-                      </select>
-                      <ChevronDown size={12} className="neSelectChevron" aria-hidden="true" />
-                    </span>
+                    <CustomSelect
+                      ariaLabel="间隔单位"
+                      value={intervalUnit}
+                      options={intervalUnitOptions}
+                      disabled={disabled}
+                      onChange={(v) => {
+                        const unit = v as 'min' | 'hour';
+                        setIntervalUnit(unit);
+                        const everyMin = unit === 'hour' ? intervalDisplay * 60 : intervalDisplay;
+                        updateSchedule({ ...sched, everyMin });
+                      }}
+                    />
                   </div>
                 ) : null}
 
                 {(sched.mode === 'daily' || sched.mode === 'weekly' || sched.mode === 'monthly') ? (
-                  <input
-                    type="time"
-                    className="neSheetInput"
-                    aria-label="触发时间"
+                  <TimePicker
+                    ariaLabel="触发时间"
                     value={sched.time ?? '09:00'}
                     disabled={disabled}
-                    onChange={(e) => updateSchedule({ ...sched, time: e.target.value || '09:00' })}
+                    onChange={(time) => updateSchedule({ ...sched, time: time || '09:00' })}
                   />
                 ) : null}
 
@@ -513,33 +494,26 @@ export function TaskSheet({
                 ) : null}
 
                 {/* 有效期 */}
-                <span className="neSelectWrap">
-                  <select
-                    className="neInlineSelect"
-                    aria-label="定时有效期"
-                    value={sched.endAt ? 'until' : 'forever'}
-                    disabled={disabled}
-                    onChange={(e) => {
-                      const endAt = e.target.value === 'until' ? defaultScheduleEndAt() : undefined;
-                      onScheduleChange({ ...sched, endAt });
-                    }}
-                  >
-                    <option value="forever">长期有效</option>
-                    <option value="until">到期停用</option>
-                  </select>
-                  <ChevronDown size={12} className="neSelectChevron" aria-hidden="true" />
-                </span>
+                <CustomSelect
+                  ariaLabel="定时有效期"
+                  value={sched.endAt ? 'until' : 'forever'}
+                  options={expiryOptions}
+                  disabled={disabled}
+                  onChange={(v) => {
+                    const endAt = v === 'until' ? defaultScheduleEndAt() : undefined;
+                    onScheduleChange({ ...sched, endAt });
+                  }}
+                />
                 {endAtPresence.mounted && displayEndAt ? (
                   <div className="neCollapse" data-open={endAtPresence.state === 'open' ? 'true' : 'false'}>
                     <div>
-                      <input
-                        type="date"
-                        className="neSheetInput"
-                        aria-label="停用日期"
-                        value={fmtDate(displayEndAt)}
+                      <DatePicker
+                        ariaLabel="停用日期"
+                        value={displayEndAt}
+                        valueMode="end-of-day"
+                        clearable={false}
                         disabled={disabled}
-                        onChange={(e) => {
-                          const endAt = endOfLocalDay(e.target.value);
+                        onChange={(endAt) => {
                           if (endAt) onScheduleChange({ ...sched, endAt });
                         }}
                       />
