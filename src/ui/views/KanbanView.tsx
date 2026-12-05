@@ -2,8 +2,11 @@ import type { NoteRecord, TaskStatus } from '../../shared/types';
 import {
   AlarmClock,
   Archive,
+  ArchiveRestore,
   CalendarDays,
   Check,
+  ChevronRight,
+  Clock,
   Folder,
   Loader2,
   Pencil,
@@ -17,20 +20,21 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { DatePicker } from '../components/DateTimePicker';
-import { NoteThumbnail, PinnedCornerMark } from '../components/NoteBits';
+import { NoteThumbnail, PinnedCornerMark, TaskBadge } from '../components/NoteBits';
 import {
   dueTone,
   fmtCountdown,
   fmtDueChip,
+  fmtDueTitle,
   fmtElapsed,
   fmtFull,
   fmtRelative,
+  fmtSnoozeTime,
   folderNameOf,
   mdSnippet,
   mdToPlainText,
-  toDateInput,
 } from '../components/format';
-import { useCountBump, useFlipBoard } from '../components/motion';
+import { useCountBump, useFlipBoard, usePresence } from '../components/motion';
 import { LANES, colorMeta, laneLabel, type LaneMeta } from '../components/tokens';
 import { ConfirmDialog } from '../editor/ConfirmDialog';
 import type { CardHandlers } from './PaperWallView';
@@ -39,7 +43,7 @@ export interface KanbanHandlers extends CardHandlers {
   move(note: NoteRecord, status: TaskStatus): void;
   dispatch(note: NoteRecord): Promise<void>;
   reset(note: NoteRecord): Promise<void>;
-  setDue(note: NoteRecord, dueAt: number | null): void;
+  setDue(note: NoteRecord, dueAt: number | null, dueHasTime?: boolean): void;
   toggleSchedule(note: NoteRecord): void;
   createInLane(status: TaskStatus): void;
 }
@@ -48,26 +52,49 @@ const STALE_MS = 30 * 60_000;
 const SOFT_GATED: TaskStatus[] = ['backlog', 'done', 'failed'];
 const MOVABLE_LANES: readonly TaskStatus[] = ['backlog', 'todo', 'done', 'failed'];
 
-function DueChip({ note, now, onSet }: { note: NoteRecord; now: number; onSet(v: number | null): void }) {
+function DueChip({
+  note,
+  now,
+  defaultReminderTime,
+  snoozedUntil,
+  onSet,
+}: {
+  note: NoteRecord;
+  now: number;
+  defaultReminderTime: string;
+  snoozedUntil?: number;
+  onSet(v: number | null, hasTime?: boolean): void;
+}) {
   const has = Boolean(note.dueAt);
-  const label = has ? `修改截止日期：${toDateInput(note.dueAt)}` : '设置截止日期';
+  const hasTime = Boolean(note.dueHasTime);
+  const snoozeText = snoozedUntil ? fmtSnoozeTime(snoozedUntil, now) : '';
+  const dueTitle = has
+    ? `截止 ${fmtDueTitle(note.dueAt!, hasTime)}${snoozeText ? ` · 将于 ${snoozeText} 再提醒` : ''}`
+    : '设置截止日期';
+  const label = has ? `修改截止日期：${fmtDueTitle(note.dueAt!, hasTime)}` : '设置截止日期';
   return (
     <DatePicker
       ariaLabel="截止日期"
       value={note.dueAt ?? null}
       valueMode="start-of-day"
+      optionalTime
+      hasTime={hasTime}
+      defaultTime={defaultReminderTime}
       clearable
-      onChange={(next) => {
-        if ((next ?? null) !== (note.dueAt ?? null)) onSet(next);
+      onChange={(next, nextHasTime) => {
+        const cleanHasTime = Boolean(next && nextHasTime);
+        if ((next ?? null) !== (note.dueAt ?? null) || cleanHasTime !== hasTime) {
+          onSet(next, cleanHasTime);
+        }
       }}
       renderTrigger={({ ref, open, toggle }) => (
         <button
           ref={ref}
           type="button"
           className={has ? 'chip' : 'chip placeholder'}
-          data-tone={has ? dueTone(note.dueAt!, now) : undefined}
+          data-tone={has ? dueTone(note.dueAt!, now, hasTime) : undefined}
           data-open={open || undefined}
-          title={has ? `截止 ${toDateInput(note.dueAt)}` : '设置截止日期'}
+          title={dueTitle}
           aria-label={label}
           aria-haspopup="dialog"
           aria-expanded={open}
@@ -77,7 +104,7 @@ function DueChip({ note, now, onSet }: { note: NoteRecord; now: number; onSet(v:
           }}
         >
           <CalendarDays size={11} aria-hidden="true" />
-          <span>{has ? fmtDueChip(note.dueAt!, now) : '截止'}</span>
+          <span>{has ? fmtDueChip(note.dueAt!, now, hasTime) : '截止'}</span>
         </button>
       )}
     />
@@ -88,6 +115,8 @@ const TaskLaneCard = memo(function TaskLaneCard({
   note,
   index,
   now,
+  defaultReminderTime,
+  snoozedUntil,
   compact,
   h,
   dragging,
@@ -100,6 +129,8 @@ const TaskLaneCard = memo(function TaskLaneCard({
   note: NoteRecord;
   index: number;
   now: number;
+  defaultReminderTime: string;
+  snoozedUntil?: number;
   compact: boolean;
   h: KanbanHandlers;
   dragging: boolean;
@@ -227,7 +258,23 @@ const TaskLaneCard = memo(function TaskLaneCard({
         ) : null}
         {!compact ? (
           <div className="chips">
-            <DueChip note={note} now={now} onSet={(v) => h.setDue(note, v)} />
+            <DueChip
+              note={note}
+              now={now}
+              defaultReminderTime={defaultReminderTime}
+              snoozedUntil={snoozedUntil}
+              onSet={(v, ht) => h.setDue(note, v, ht)}
+            />
+            {note.dueAt && snoozedUntil ? (
+              <span
+                className="chip"
+                data-tone="muted"
+                title={`原截止时间未变，将于 ${fmtSnoozeTime(snoozedUntil, now)} 再次提醒`}
+              >
+                <Clock size={10} aria-hidden="true" />
+                <span>{fmtSnoozeTime(snoozedUntil, now)} 再提醒</span>
+              </span>
+            ) : null}
             {schedule ? (
               <button
                 type="button"
@@ -347,6 +394,8 @@ function LaneColumn({
   compact,
   now,
   minuteNow,
+  defaultReminderTime,
+  snoozedUntilById,
   handlers,
   draggingId,
   resettingId,
@@ -365,6 +414,8 @@ function LaneColumn({
   compact: boolean;
   now: number;
   minuteNow: number;
+  defaultReminderTime: string;
+  snoozedUntilById?: Record<string, number>;
   handlers: KanbanHandlers;
   draggingId: string | null;
   resettingId: string | null;
@@ -436,6 +487,8 @@ function LaneColumn({
               note={n}
               index={i}
               now={cardNow}
+              defaultReminderTime={defaultReminderTime}
+              snoozedUntil={snoozedUntilById?.[n.id]}
               compact={compact}
               h={handlers}
               dragging={draggingId === n.id}
@@ -456,31 +509,37 @@ function LaneColumn({
 
 export interface KanbanProps {
   notes: NoteRecord[];
+  archived: NoteRecord[];
   totalTaskCount?: number;
+  totalArchivedCount?: number;
   filtered?: boolean;
-  archivedCount: number;
   now: number;
   minuteNow?: number;
+  defaultReminderTime?: string;
+  snoozedUntilById?: Record<string, number>;
   active?: boolean;
   handlers: KanbanHandlers;
-  onGoWall(): void;
   onClearFilter?(): void;
 }
 
 export function KanbanView({
   notes,
+  archived,
   totalTaskCount = notes.length,
+  totalArchivedCount = archived.length,
   filtered = false,
-  archivedCount,
   now,
   minuteNow = now,
+  defaultReminderTime = '09:00',
+  snoozedUntilById,
   active = true,
   handlers,
-  onGoWall,
   onClearFilter,
 }: KanbanProps) {
   const [drag, setDrag] = useState<{ id: string | null; over: TaskStatus | null }>({ id: null, over: null });
   const [compactLanes, setCompactLanes] = useState<Partial<Record<TaskStatus, boolean>>>({});
+  const [archOpen, setArchOpen] = useState(false);
+  const archPresence = usePresence(archOpen && archived.length > 0, 240);
   const [announcement, setAnnouncement] = useState('');
   const [resetTarget, setResetTarget] = useState<NoteRecord | null>(null);
   const [resettingId, setResettingId] = useState<string | null>(null);
@@ -578,14 +637,12 @@ export function KanbanView({
     <div className="kanbanWrap">
       {totalTaskCount === 0 && !filtered ? (
         <div className="kanbanEmpty">
-          <p className="kanbanEmptyTitle">暂无看板任务</p>
+          <p className="kanbanEmptyTitle">{totalArchivedCount > 0 ? '看板任务都已归档' : '暂无看板任务'}</p>
+          <p className="kanbanEmptySub">看板专门管理项目开发任务，也可在任意便签编辑器中开启「设为任务」移入</p>
           <div className="emptyActions">
             <button type="button" className="btn primary" onClick={() => handlers.createInLane('todo')}>
               <Plus size={14} aria-hidden="true" />
               新建任务
-            </button>
-            <button type="button" className="btn" onClick={onGoWall}>
-              去纸卡墙转换便签
             </button>
           </div>
         </div>
@@ -604,6 +661,8 @@ export function KanbanView({
                 compact={compact}
                 now={now}
                 minuteNow={minuteNow}
+                defaultReminderTime={defaultReminderTime}
+                snoozedUntilById={snoozedUntilById}
                 handlers={handlers}
                 draggingId={drag.id}
                 resettingId={resettingId}
@@ -626,18 +685,91 @@ export function KanbanView({
       )}
       {filtered && notes.length === 0 && totalTaskCount > 0 && onClearFilter ? (
         <div className="archHint">
-          当前筛选下暂无任务
+          当前筛选下暂无活跃任务
           <button type="button" onClick={onClearFilter}>
             清除筛选
           </button>
         </div>
-      ) : archivedCount > 0 ? (
-        <div className="archHint">
-          已归档 {archivedCount} 条
-          <button type="button" onClick={onGoWall}>
-            去纸卡墙管理
+      ) : null}
+      {archived.length > 0 ? (
+        <section className="kanbanArchiveDrawer" aria-label="已归档任务">
+          <button
+            type="button"
+            className="archiveToggle"
+            aria-expanded={archOpen}
+            onClick={() => setArchOpen((o) => !o)}
+          >
+            <ChevronRight size={15} aria-hidden="true" />
+            已归档任务（{archived.length}）
           </button>
-        </div>
+          <div className="archiveBody" data-open={archPresence.state === 'open'}>
+            <div>
+              {archPresence.mounted ? (
+                <div className="kanbanArchiveGrid">
+                  {archived.map((n) => {
+                    const meta = colorMeta(n.color);
+                    const name = n.title || '无标题';
+                    return (
+                      <article
+                        key={n.id}
+                        className="kanbanArchiveCard"
+                        tabIndex={0}
+                        aria-label={name}
+                        style={{ ['--ring' as string]: meta.ring }}
+                        onClick={() => handlers.open(n)}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            if (e.key === ' ') e.preventDefault();
+                            handlers.open(n);
+                          }
+                        }}
+                      >
+                        <div className="kanbanArchiveMain">
+                          <div className="kanbanArchiveHead">
+                            <h3 className="kanbanArchiveTitle" title={n.title}>
+                              {name}
+                            </h3>
+                            {n.lane ? <TaskBadge status={n.lane.status} /> : null}
+                          </div>
+                          <div className="kanbanArchiveMeta">
+                            {n.workspace ? (
+                              <span className="wallProject" title={n.workspace}>
+                                <Folder size={11} aria-hidden="true" />
+                                <span>{folderNameOf(n.workspace)}</span>
+                              </span>
+                            ) : null}
+                            <time title={fmtFull(n.updatedAt)}>{fmtRelative(n.updatedAt, minuteNow)}</time>
+                          </div>
+                        </div>
+                        <div className="kanbanArchiveActions" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="iconBtn sm"
+                            title="恢复至看板"
+                            aria-label={`恢复「${name}」`}
+                            onClick={() => handlers.toggleArchive(n)}
+                          >
+                            <ArchiveRestore size={13} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="iconBtn sm danger"
+                            title="删除"
+                            aria-label={`删除「${name}」`}
+                            onClick={() => handlers.remove(n)}
+                          >
+                            <Trash2 size={13} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </section>
       ) : null}
       <div className="sr-only" aria-live="polite" role="status">
         {announcement}

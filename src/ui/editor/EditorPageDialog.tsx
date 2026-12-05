@@ -14,9 +14,11 @@ import {
 } from '../../shared/project-filter';
 import {
   AlertTriangle,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronRightCircle,
+  Copy,
   Folder,
   Loader2,
   MessageSquarePlus,
@@ -25,8 +27,10 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { copyTextToClipboard, resolveNoteCopyText } from '../components/clipboard';
+import { DatePicker } from '../components/DateTimePicker';
 import { closeTopFloatingPicker } from '../components/FloatingPopover';
-import { fmtDate, fmtTime, folderNameOf } from '../components/format';
+import { dueTone, fmtDate, fmtDueChip, fmtDueTitle, fmtTime, folderNameOf } from '../components/format';
 import { useDialogFocus, useDismiss, usePresence } from '../components/motion';
 import { COLOR_META, colorMeta } from '../components/tokens';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -62,6 +66,7 @@ export interface EditorPageDialogProps {
   };
   defaultTitle: string;
   defaultModel?: string;
+  defaultReminderTime?: string;
   projects: AgyProjectOption[];
   models?: AgyModelOption[];
   bridge: NotesEditorBridge;
@@ -79,6 +84,7 @@ interface DraftSignatureInput {
   taskStatus: TaskStatus;
   workspace: string;
   dueAt: number | null;
+  dueHasTime: boolean;
   modelValue: string;
   schedule: NoteSchedule | undefined;
 }
@@ -92,6 +98,7 @@ function buildSignature(d: DraftSignatureInput): string {
     d.taskStatus,
     d.workspace.trim(),
     d.dueAt,
+    d.dueHasTime,
     d.modelValue,
     d.schedule ?? null,
   ]);
@@ -104,6 +111,7 @@ function EditorSession({
   initialDraft,
   defaultTitle,
   defaultModel,
+  defaultReminderTime = '09:00',
   projects,
   models,
   bridge,
@@ -129,6 +137,7 @@ function EditorSession({
     () => note?.workspace ?? initialDraft?.workspace ?? '',
   );
   const [dueAt, setDueAt] = useState<number | null>(() => note?.dueAt ?? null);
+  const [dueHasTime, setDueHasTime] = useState<boolean>(() => Boolean(note?.dueAt && note?.dueHasTime));
   const [modelValue, setModelValue] = useState<string>(() => normalizeModelIdentifier(note?.lane?.model));
   const [schedule, setSchedule] = useState<NoteSchedule | undefined>(() => note?.schedule);
   const [sheetOpen, setSheetOpen] = useState<boolean>(() =>
@@ -149,7 +158,8 @@ function EditorSession({
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [wsPopOpen, setWsPopOpen] = useState(false);
   const [pendingSchedule, setPendingSchedule] = useState<NoteSchedule | undefined>(undefined);
-  const [bridgeFeedback, setBridgeFeedback] = useState<string | null>(null);
+  const [bridgeFeedback, setBridgeFeedback] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [actionBusy, setActionBusy] = useState<'dispatch' | 'reset' | null>(null);
 
   const wsPopRef = useDismiss<HTMLDivElement>(wsPopOpen, () => setWsPopOpen(false));
@@ -160,14 +170,15 @@ function EditorSession({
   const confirmSchedule = pendingSchedule ?? lastPendingScheduleRef.current;
 
   const feedbackTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const feedbackPresence = usePresence(Boolean(bridgeFeedback), 160);
-  const lastFeedbackRef = useRef<string | null>(null);
+  const lastFeedbackRef = useRef<{ text: string; tone: 'ok' | 'err' } | null>(null);
   if (bridgeFeedback) lastFeedbackRef.current = bridgeFeedback;
   const displayFeedback = bridgeFeedback ?? lastFeedbackRef.current;
 
-  const showBridgeFeedback = useCallback((msg: string) => {
+  const showBridgeFeedback = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
     if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
-    setBridgeFeedback(msg);
+    setBridgeFeedback({ text, tone });
     feedbackTimerRef.current = window.setTimeout(() => {
       feedbackTimerRef.current = null;
       setBridgeFeedback(null);
@@ -177,8 +188,30 @@ function EditorSession({
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
+
+  const handleCopyEditorContent = useCallback(async () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    const hasBody = body.trim().length > 0;
+    const content = resolveNoteCopyText({ title, text: body });
+    if (!content) {
+      setCopyState('failed');
+      showBridgeFeedback('暂无可复制内容', 'err');
+    } else {
+      const ok = await copyTextToClipboard(content);
+      setCopyState(ok ? 'copied' : 'failed');
+      showBridgeFeedback(ok ? (hasBody ? '已复制正文' : '已复制标题') : '复制失败', ok ? 'ok' : 'err');
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopyState('idle');
+    }, 1600);
+  }, [body, title, showBridgeFeedback]);
 
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -209,6 +242,7 @@ function EditorSession({
     taskStatus: note?.lane?.status ?? initialDraft?.taskStatus ?? 'todo',
     workspace: note?.workspace ?? initialDraft?.workspace ?? '',
     dueAt: note?.dueAt ?? null,
+    dueHasTime: Boolean(note?.dueAt && note?.dueHasTime),
     modelValue: normalizeModelIdentifier(note?.lane?.model),
     schedule: note?.schedule,
   });
@@ -224,6 +258,7 @@ function EditorSession({
     taskStatus,
     workspace,
     dueAt,
+    dueHasTime,
     modelValue,
     schedule,
   };
@@ -281,7 +316,7 @@ function EditorSession({
       try {
         const parsed = JSON.parse(savedSigRef.current);
         parsed[4] = syncedStatus;
-        parsed[8] = syncedSched ?? null;
+        parsed[9] = syncedSched ?? null;
         savedSigRef.current = JSON.stringify(parsed);
       } catch {
         /* ignore */
@@ -304,8 +339,13 @@ function EditorSession({
         color: snap.color,
       };
 
-      if (snap.dueAt !== null) data.dueAt = snap.dueAt;
-      else if (existing?.dueAt !== undefined) data.dueAt = null;
+      if (snap.dueAt !== null) {
+        data.dueAt = snap.dueAt;
+        data.dueHasTime = snap.dueHasTime;
+      } else if (existing?.dueAt !== undefined) {
+        data.dueAt = null;
+        data.dueHasTime = null;
+      }
 
       if (canonicalWs) {
         data.workspace = canonicalWs;
@@ -725,7 +765,16 @@ function EditorSession({
         <div className="neFoot">
           <div className="neFootLeft">
             <div className="neTaskBar" aria-label="任务状态">
-              <label className="neTaskSwitchLabel">
+              <label
+                className="neTaskSwitchLabel"
+                title={
+                  runningLocked
+                    ? '进行中的任务需先重置后才能移回纸卡墙'
+                    : taskOn
+                      ? '关闭后保存将移回「纸卡墙」'
+                      : '开启后保存将移入「看板」作为开发任务管理'
+                }
+              >
                 <input
                   type="checkbox"
                   role="switch"
@@ -763,77 +812,143 @@ function EditorSession({
                   <ChevronRightCircle size={13} />
                   任务配置
                 </button>
-              ) : !taskOn && (plainWorkspaceOpts.length > 0 || workspace) ? (
+              ) : !taskOn ? (
                 <>
-                  <span className="neBarSep" aria-hidden="true" />
-                  <div className="nePopoverWrap" ref={wsPopRef}>
-                    <button
-                      type="button"
-                      className="neInlineWsBtn"
-                      data-set={Boolean(workspace)}
-                      data-open={wsPopOpen}
-                      aria-haspopup="listbox"
-                      aria-expanded={wsPopOpen}
-                      title={workspace || '选择关联项目（可选）'}
-                      disabled={saving}
-                      onClick={() => setWsPopOpen((o) => !o)}
-                    >
-                      <Folder size={12} aria-hidden="true" className="neInlineWsIcon" />
-                      <span className="neInlineWsLabel">{selectedPlainWsLabel}</span>
-                      <ChevronDown size={12} aria-hidden="true" className="neInlineWsCaret" />
-                    </button>
-                    {wsPopPresence.mounted ? (
-                      <div
-                        className="nePopover neWsPopover"
-                        data-state={wsPopPresence.state}
-                        role="listbox"
-                        aria-label="关联项目"
-                      >
-                        <div className="projectPopoverList">
-                          <button
-                            type="button"
-                            role="option"
-                            aria-selected={!workspace}
-                            className="projectOption"
-                            onClick={() => {
-                              if (!savingRef.current) {
-                                setWorkspace('');
-                                touchAutoSave();
-                              }
-                              setWsPopOpen(false);
-                            }}
+                  {(plainWorkspaceOpts.length > 0 || workspace) ? (
+                    <>
+                      <span className="neBarSep" aria-hidden="true" />
+                      <div className="nePopoverWrap" ref={wsPopRef}>
+                        <button
+                          type="button"
+                          className="neInlineWsBtn"
+                          data-set={Boolean(workspace)}
+                          data-open={wsPopOpen}
+                          aria-haspopup="listbox"
+                          aria-expanded={wsPopOpen}
+                          title={workspace || '选择关联项目（可选）'}
+                          disabled={saving}
+                          onClick={() => setWsPopOpen((o) => !o)}
+                        >
+                          <Folder size={12} aria-hidden="true" className="neInlineWsIcon" />
+                          <span className="neInlineWsLabel">{selectedPlainWsLabel}</span>
+                          <ChevronDown size={12} aria-hidden="true" className="neInlineWsCaret" />
+                        </button>
+                        {wsPopPresence.mounted ? (
+                          <div
+                            className="nePopover neWsPopover"
+                            data-state={wsPopPresence.state}
+                            role="listbox"
+                            aria-label="关联项目"
                           >
-                            <Folder size={13} aria-hidden="true" className="projectOptionIcon is-muted" />
-                            <span className="projectOptionName">无关联项目</span>
-                            <Check size={13} aria-hidden="true" className="projectOptionCheck" data-visible={!workspace} />
-                          </button>
-                          {plainWorkspaceOpts.length > 0 ? <div className="projectPopoverSep" role="separator" /> : null}
-                          {plainWorkspaceOpts.map((opt) => {
-                            const active = selectedPlainWsValue === opt.path;
-                            return (
+                            <div className="projectPopoverList">
                               <button
-                                key={opt.path}
                                 type="button"
                                 role="option"
-                                aria-selected={active}
+                                aria-selected={!workspace}
                                 className="projectOption"
-                                title={opt.path}
                                 onClick={() => {
                                   if (!savingRef.current) {
-                                    setWorkspace(opt.path);
+                                    setWorkspace('');
                                     touchAutoSave();
                                   }
                                   setWsPopOpen(false);
                                 }}
                               >
-                                <Folder size={13} aria-hidden="true" className="projectOptionIcon" />
-                                <span className="projectOptionName">{opt.label}</span>
-                                <Check size={13} aria-hidden="true" className="projectOptionCheck" data-visible={active} />
+                                <Folder size={13} aria-hidden="true" className="projectOptionIcon is-muted" />
+                                <span className="projectOptionName">无关联项目</span>
+                                <Check size={13} aria-hidden="true" className="projectOptionCheck" data-visible={!workspace} />
                               </button>
-                            );
-                          })}
-                        </div>
+                              {plainWorkspaceOpts.length > 0 ? <div className="projectPopoverSep" role="separator" /> : null}
+                              {plainWorkspaceOpts.map((opt) => {
+                                const active = selectedPlainWsValue === opt.path;
+                                return (
+                                  <button
+                                    key={opt.path}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={active}
+                                    className="projectOption"
+                                    title={opt.path}
+                                    onClick={() => {
+                                      if (!savingRef.current) {
+                                        setWorkspace(opt.path);
+                                        touchAutoSave();
+                                      }
+                                      setWsPopOpen(false);
+                                    }}
+                                  >
+                                    <Folder size={13} aria-hidden="true" className="projectOptionIcon" />
+                                    <span className="projectOptionName">{opt.label}</span>
+                                    <Check size={13} aria-hidden="true" className="projectOptionCheck" data-visible={active} />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : null}
                       </div>
+                    </>
+                  ) : null}
+                  <span className="neBarSep" aria-hidden="true" />
+                  <div
+                    className="neInlineDueWrap"
+                    data-set={Boolean(dueAt)}
+                    data-tone={dueAt ? dueTone(dueAt, Date.now(), dueHasTime) : undefined}
+                  >
+                    <DatePicker
+                      ariaLabel="截止日期"
+                      value={dueAt}
+                      valueMode="start-of-day"
+                      optionalTime
+                      hasTime={dueHasTime}
+                      defaultTime={defaultReminderTime}
+                      clearable
+                      disabled={saving}
+                      onChange={(next, ht) => {
+                        if (savingRef.current) return;
+                        const nextHasTime = Boolean(next && ht);
+                        if ((next ?? null) !== (dueAt ?? null) || nextHasTime !== dueHasTime) {
+                          setDueAt(next);
+                          setDueHasTime(nextHasTime);
+                          touchAutoSave();
+                        }
+                      }}
+                      renderTrigger={({ ref, open: dpOpen, toggle }) => (
+                        <button
+                          ref={ref}
+                          type="button"
+                          className="neInlineDueBtn"
+                          data-set={Boolean(dueAt)}
+                          data-open={dpOpen}
+                          aria-haspopup="dialog"
+                          aria-expanded={dpOpen}
+                          aria-label={dueAt ? `修改截止日期：${fmtDueTitle(dueAt, dueHasTime)}` : '设置截止日期'}
+                          title={dueAt ? `截止 ${fmtDueTitle(dueAt, dueHasTime)}` : '设置截止日期（可选）'}
+                          disabled={saving}
+                          onClick={toggle}
+                        >
+                          <CalendarDays size={12} aria-hidden="true" className="neInlineDueIcon" />
+                          <span className="neInlineWsLabel">
+                            {dueAt ? fmtDueChip(dueAt, Date.now(), dueHasTime) : '截止日期'}
+                          </span>
+                        </button>
+                      )}
+                    />
+                    {dueAt && !saving ? (
+                      <button
+                        type="button"
+                        className="neInlineDueClear"
+                        aria-label="清除截止日期"
+                        title="清除截止日期"
+                        onClick={() => {
+                          if (savingRef.current) return;
+                          setDueAt(null);
+                          setDueHasTime(false);
+                          touchAutoSave();
+                        }}
+                      >
+                        <X size={11} aria-hidden="true" />
+                      </button>
                     ) : null}
                   </div>
                 </>
@@ -884,45 +999,65 @@ function EditorSession({
           </div>
 
           <div className="neFootActions">
-            {(canAttach || canSendToChat) ? (
-              <div className="neBridgeActions">
-                {feedbackPresence.mounted && displayFeedback ? (
-                  <span className="neBridgeFeedback" data-state={feedbackPresence.state}>
-                    {displayFeedback}
-                  </span>
-                ) : null}
-                {canAttach ? (
-                  <button
-                    type="button"
-                    className="iconBtn"
-                    title="插入到当前对话上下文"
-                    aria-label="插入到当前对话上下文"
-                    onClick={() => {
-                      void bridge.attachContext?.(formatNoteForHost()).then(() => {
-                        showBridgeFeedback('已插入上下文');
-                      });
-                    }}
-                  >
-                    <Paperclip size={15} />
-                  </button>
-                ) : null}
-                {canSendToChat ? (
-                  <button
-                    type="button"
-                    className="iconBtn"
-                    title="发送到当前对话"
-                    aria-label="发送到当前对话"
-                    onClick={() => {
-                      void bridge.sendToChat?.(formatNoteForHost()).then(() => {
-                        showBridgeFeedback('已发送到对话');
-                      });
-                    }}
-                  >
-                    <MessageSquarePlus size={15} />
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
+            <div className="neBridgeActions">
+              {feedbackPresence.mounted && displayFeedback ? (
+                <span
+                  className="neBridgeFeedback"
+                  data-state={feedbackPresence.state}
+                  data-tone={displayFeedback.tone}
+                  role="status"
+                >
+                  {displayFeedback.text}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="iconBtn"
+                title={body.trim() ? '复制正文' : '复制标题'}
+                aria-label={body.trim() ? '复制正文' : '复制标题'}
+                data-copied={copyState === 'copied' || undefined}
+                data-failed={copyState === 'failed' || undefined}
+                onClick={() => void handleCopyEditorContent()}
+              >
+                {copyState === 'copied' ? (
+                  <Check size={15} strokeWidth={2.5} aria-hidden="true" />
+                ) : copyState === 'failed' ? (
+                  <X size={15} strokeWidth={2.5} aria-hidden="true" />
+                ) : (
+                  <Copy size={15} aria-hidden="true" />
+                )}
+              </button>
+              {canAttach ? (
+                <button
+                  type="button"
+                  className="iconBtn"
+                  title="插入到当前对话上下文"
+                  aria-label="插入到当前对话上下文"
+                  onClick={() => {
+                    void bridge.attachContext?.(formatNoteForHost()).then(() => {
+                      showBridgeFeedback('已插入上下文');
+                    });
+                  }}
+                >
+                  <Paperclip size={15} aria-hidden="true" />
+                </button>
+              ) : null}
+              {canSendToChat ? (
+                <button
+                  type="button"
+                  className="iconBtn"
+                  title="发送到当前对话"
+                  aria-label="发送到当前对话"
+                  onClick={() => {
+                    void bridge.sendToChat?.(formatNoteForHost()).then(() => {
+                      showBridgeFeedback('已发送到对话');
+                    });
+                  }}
+                >
+                  <MessageSquarePlus size={15} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
 
             <button type="button" className="btn ghost" onClick={requestClose}>
               取消
@@ -990,6 +1125,8 @@ function EditorSession({
             workspace={workspace}
             workspaceError={workspaceError}
             dueAt={dueAt}
+            dueHasTime={dueHasTime}
+            defaultReminderTime={defaultReminderTime}
             modelValue={modelValue}
             defaultModel={defaultModel}
             schedule={schedule}
@@ -1012,9 +1149,10 @@ function EditorSession({
               }
               touchAutoSave();
             }}
-            onDueAtChange={(next) => {
+            onDueAtChange={(next, ht) => {
               if (savingRef.current) return;
               setDueAt(next);
+              setDueHasTime(Boolean(next && ht));
               touchAutoSave();
             }}
             onModelChange={(next) => {

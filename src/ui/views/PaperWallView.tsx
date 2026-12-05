@@ -1,14 +1,15 @@
 import type { NoteRecord } from '../../shared/types';
-import { Archive, ArchiveRestore, ChevronRight, Download, Folder, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Check, ChevronRight, Copy, Download, Folder, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { NoteThumbnail, PinnedCornerMark, TaskBadge, TodoBadge, hasThumb } from '../components/NoteBits';
-import { dueTone, fmtDueChip, fmtFull, fmtRelative, folderNameOf, mdSnippet } from '../components/format';
+import { NoteThumbnail, PinnedCornerMark, TodoBadge, hasThumb } from '../components/NoteBits';
+import { dueTone, fmtDueChip, fmtDueTitle, fmtFull, fmtRelative, fmtSnoozeTime, folderNameOf, mdSnippet } from '../components/format';
 import { prefersReducedMotion, useFlipBoard, usePresence } from '../components/motion';
 import { colorMeta } from '../components/tokens';
 import type { DshStatus } from '../components/useBoard';
 
 export interface CardHandlers {
   open(note: NoteRecord): void;
+  copy?(note: NoteRecord): Promise<boolean>;
   togglePin(note: NoteRecord): void;
   toggleArchive(note: NoteRecord): void;
   remove(note: NoteRecord): void;
@@ -22,18 +23,53 @@ const NoteCard = memo(function NoteCard({
   index,
   enter,
   now,
+  snoozedUntil,
   h,
 }: {
   note: NoteRecord;
   index: number;
   enter: boolean;
   now: number;
+  snoozedUntil?: number;
   h: CardHandlers;
 }) {
   const meta = colorMeta(note.color);
   const pinned = note.pinned && !note.archived;
   const snippet = useMemo(() => mdSnippet(note.text, 140), [note.text]);
   const thumb = hasThumb(note);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    if (!h.copy) return;
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    const ok = await h.copy(note);
+    setCopyState(ok ? 'copied' : 'failed');
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopyState('idle');
+    }, 1600);
+  };
+
+  const noteName = note.title || '无标题';
+  const copyTitle =
+    copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : note.text.trim() ? '复制正文' : '复制标题';
+  const copyAriaLabel =
+    copyState === 'copied'
+      ? `已复制「${noteName}」`
+      : copyState === 'failed'
+        ? `复制「${noteName}」失败`
+        : `复制「${noteName}」`;
+
   return (
     <div
       className="cardWrap"
@@ -46,7 +82,7 @@ const NoteCard = memo(function NoteCard({
       <article
         className={`card wallCard${thumb ? '' : ' noThumb'}`}
         tabIndex={0}
-        aria-label={note.title || '无标题'}
+        aria-label={noteName}
         onClick={() => h.open(note)}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
@@ -58,13 +94,16 @@ const NoteCard = memo(function NoteCard({
       >
         <div className="cardHead">
           <h3 className="cardTitle" title={note.title}>
-            {note.title || '无标题'}
+            {noteName}
           </h3>
-          {note.lane ? <TaskBadge status={note.lane.status} /> : null}
           <TodoBadge text={note.text} />
         </div>
         <NoteThumbnail text={note.text} />
-        {snippet ? <p className="snippet">{snippet}</p> : <p className="snippet empty">（无正文）</p>}
+        {snippet ? (
+          <p className="snippet">{snippet}</p>
+        ) : !thumb ? (
+          <p className="snippet is-empty">（无正文）</p>
+        ) : null}
         <footer className="cardFoot">
           {note.workspace ? (
             <span className="wallProject" title={note.workspace}>
@@ -73,14 +112,53 @@ const NoteCard = memo(function NoteCard({
             </span>
           ) : null}
           {note.dueAt ? (
-            <span className="due" data-tone={dueTone(note.dueAt, now)}>
-              {fmtDueChip(note.dueAt, now)}
+            <span
+              className="due"
+              data-tone={dueTone(note.dueAt, now, Boolean(note.dueHasTime))}
+              title={
+                snoozedUntil
+                  ? `截止 ${fmtDueTitle(note.dueAt, Boolean(note.dueHasTime))} · 将于 ${fmtSnoozeTime(snoozedUntil, now)} 再提醒`
+                  : `截止 ${fmtDueTitle(note.dueAt, Boolean(note.dueHasTime))}`
+              }
+            >
+              {fmtDueChip(note.dueAt, now, Boolean(note.dueHasTime))}
+            </span>
+          ) : null}
+          {note.dueAt && snoozedUntil ? (
+            <span
+              className="dueSnoozeHint"
+              title={`原截止时间未变，将于 ${fmtSnoozeTime(snoozedUntil, now)} 再次提醒`}
+            >
+              {fmtSnoozeTime(snoozedUntil, now)} 再提醒
             </span>
           ) : null}
           <time title={fmtFull(note.updatedAt)}>{fmtRelative(note.updatedAt, now)}</time>
-          <div className="actions" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="actions"
+            data-copy-state={copyState !== 'idle' ? copyState : undefined}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {h.copy ? (
+              <button
+                type="button"
+                className="iconBtn"
+                title={copyTitle}
+                aria-label={copyAriaLabel}
+                data-copied={copyState === 'copied' || undefined}
+                data-failed={copyState === 'failed' || undefined}
+                onClick={() => void handleCopy()}
+              >
+                {copyState === 'copied' ? (
+                  <Check size={13} strokeWidth={2.5} aria-hidden="true" />
+                ) : copyState === 'failed' ? (
+                  <X size={13} strokeWidth={2.5} aria-hidden="true" />
+                ) : (
+                  <Copy size={13} aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
             <button type="button" className="iconBtn" title="编辑" aria-label="编辑" onClick={() => h.open(note)}>
-              <Pencil size={13} />
+              <Pencil size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -89,10 +167,10 @@ const NoteCard = memo(function NoteCard({
               aria-label={note.archived ? '恢复' : '归档'}
               onClick={() => h.toggleArchive(note)}
             >
-              {note.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
+              {note.archived ? <ArchiveRestore size={13} aria-hidden="true" /> : <Archive size={13} aria-hidden="true" />}
             </button>
             <button type="button" className="iconBtn danger" title="删除" aria-label="删除" onClick={() => h.remove(note)}>
-              <Trash2 size={13} />
+              <Trash2 size={13} aria-hidden="true" />
             </button>
           </div>
         </footer>
@@ -108,6 +186,7 @@ export interface PaperWallProps {
   totalCount: number;
   filtered: boolean;
   now: number;
+  snoozedUntilById?: Record<string, number>;
   active?: boolean;
   handlers: CardHandlers;
   dsh: DshStatus | null;
@@ -158,7 +237,7 @@ export function PaperWallView(p: PaperWallProps) {
   }, [archOpen]);
 
   if (p.totalCount === 0) {
-    const canImport = Boolean(p.dsh?.available && p.dsh.noteCount > 0);
+    const canImport = Boolean(p.dsh?.available && p.dsh.noteCount > p.dsh.alreadyImportedCount);
     return (
       <div className="empty">
         <div className="emptyArt" aria-hidden="true">
@@ -208,7 +287,17 @@ export function PaperWallView(p: PaperWallProps) {
           {visible.map((n, i) => {
             const enter = isFirst || i >= prevWin;
             const staggerIndex = isFirst ? i : Math.max(0, i - prevWin);
-            return <NoteCard key={n.id} note={n} index={staggerIndex} enter={enter} now={p.now} h={p.handlers} />;
+            return (
+              <NoteCard
+                key={n.id}
+                note={n}
+                index={staggerIndex}
+                enter={enter}
+                now={p.now}
+                snoozedUntil={p.snoozedUntilById?.[n.id]}
+                h={p.handlers}
+              />
+            );
           })}
         </div>
       )}

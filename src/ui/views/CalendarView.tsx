@@ -36,7 +36,16 @@ function buildEvents(notes: NoteRecord[], now: number): Map<number, CalEvent[]> 
   };
   for (const note of notes) {
     if (note.archived) continue;
-    if (note.dueAt) add({ key: `${note.id}:due`, kind: 'due', at: note.dueAt, allDay: true, label: '截止', note });
+    if (note.dueAt) {
+      add({
+        key: `${note.id}:due`,
+        kind: 'due',
+        at: note.dueAt,
+        allDay: !note.dueHasTime,
+        label: '截止',
+        note,
+      });
+    }
     if (note.lane && note.schedule) {
       for (const at of projectSchedule(note.schedule, now)) {
         add({ key: `${note.id}:s:${at}`, kind: 'schedule', at, allDay: false, label: '定时', note });
