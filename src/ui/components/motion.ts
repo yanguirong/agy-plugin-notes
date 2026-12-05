@@ -130,34 +130,45 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isVisibleFocusable);
 }
 
+function isFocusVisible(el: HTMLElement): boolean {
+  try {
+    return el.matches(':focus-visible');
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Traps Tab/Shift+Tab focus within a modal container while open, moves initial
  * focus to `[autofocus]` or the first focusable descendant (preserving focus
- * already placed inside by React `autoFocus`), and restores focus on close/unmount.
+ * already placed inside by React `autoFocus`), and restores focus on close/unmount
+ * only when the trigger element had keyboard-visible focus (`:focus-visible`).
  */
 export function useDialogFocus(ref: RefObject<HTMLElement | null>, open: boolean): void {
   const savedFocusRef = useRef<HTMLElement | null>(null);
+  const savedFocusVisibleRef = useRef(false);
   const capturedRef = useRef(false);
   const focusMovedRef = useRef(false);
 
-  // Capture trigger element before React commit applies `autoFocus` inside the modal.
-  if (open && !capturedRef.current && typeof document !== 'undefined') {
+  const captureTriggerFocus = () => {
     capturedRef.current = true;
     const active = document.activeElement as HTMLElement | null;
     if (active && (!ref.current || !ref.current.contains(active))) {
       savedFocusRef.current = active;
+      savedFocusVisibleRef.current = isFocusVisible(active);
     }
+  };
+
+  // Capture trigger element before React commit applies `autoFocus` inside the modal.
+  if (open && !capturedRef.current && typeof document !== 'undefined') {
+    captureTriggerFocus();
   }
 
   useEffect(() => {
     if (!open) return;
 
     if (!capturedRef.current && typeof document !== 'undefined') {
-      capturedRef.current = true;
-      const active = document.activeElement as HTMLElement | null;
-      if (active && (!ref.current || !ref.current.contains(active))) {
-        savedFocusRef.current = active;
-      }
+      captureTriggerFocus();
     }
 
     activeDialogStack.push(ref);
@@ -199,9 +210,16 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, open: boolean
       capturedRef.current = false;
       focusMovedRef.current = false;
       const prev = savedFocusRef.current;
+      const restoreFocus = savedFocusVisibleRef.current;
       savedFocusRef.current = null;
-      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+      savedFocusVisibleRef.current = false;
+      if (restoreFocus && prev && prev.isConnected && typeof prev.focus === 'function') {
         prev.focus({ preventScroll: true });
+      } else if (typeof document !== 'undefined') {
+        const active = document.activeElement as HTMLElement | null;
+        if (active && ref.current?.contains(active) && typeof active.blur === 'function') {
+          active.blur();
+        }
       }
     };
   }, [open, ref]);
