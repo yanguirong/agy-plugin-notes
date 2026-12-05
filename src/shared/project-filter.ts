@@ -280,3 +280,137 @@ export function resolveWorkspaceFilterInput(
 
   return inputKey;
 }
+
+export interface WorkspaceSelectOption {
+  path: string;
+  label: string;
+  projectId?: string;
+}
+
+export interface WorkspaceSelectState {
+  options: WorkspaceSelectOption[];
+  selectedValue: string;
+}
+
+/**
+ * Builds deduplicated workspace options for editor pickers and resolves the exact
+ * `<option value>` string matching `currentWorkspace`.
+ *
+ * Invariant: whenever `currentWorkspace.trim()` is non-empty, `selectedValue` is
+ * non-empty and exists verbatim as an `opt.path` in `options`, so `<select value={selectedValue}>`
+ * can never fall back to the empty placeholder due to casing/slash/URI differences.
+ */
+export function resolveWorkspaceSelectState(
+  projects: readonly AgyProjectOption[],
+  currentWorkspace: string | undefined | null,
+): WorkspaceSelectState {
+  const items: Array<{
+    path: string;
+    name: string;
+    projectName: string;
+    projectId?: string;
+  }> = [];
+  const byKey = new Map<string, (typeof items)[number]>();
+
+  for (const p of projects) {
+    const wp = (p.workspacePath || '').trim();
+    const key = normalizeWorkspacePathKey(wp);
+    if (!wp || !key || byKey.has(key)) continue;
+    const item = {
+      path: wp,
+      name: leafFolderName(wp) || p.name?.trim() || wp,
+      projectName: p.name?.trim() || '',
+      projectId: p.projectId || p.id || undefined,
+    };
+    byKey.set(key, item);
+    items.push(item);
+  }
+
+  const cur = (currentWorkspace ?? '').trim();
+  let selectedValue = '';
+
+  if (cur) {
+    const curKey = normalizeWorkspacePathKey(cur);
+    let matched = byKey.get(curKey);
+    if (!matched && !/[\\/:]/u.test(cur)) {
+      const lower = cur.toLowerCase();
+      const nameMatches = items.filter(
+        (it) => it.name.toLowerCase() === lower || it.projectName.toLowerCase() === lower,
+      );
+      if (nameMatches.length === 1) {
+        matched = nameMatches[0];
+      }
+    }
+
+    if (matched) {
+      selectedValue = matched.path;
+    } else {
+      items.push({
+        path: cur,
+        name: leafFolderName(cur) || cur,
+        projectName: '',
+      });
+      selectedValue = cur;
+    }
+  }
+
+  const counts = new Map<string, number>();
+  for (const it of items) {
+    const k = it.name.toLowerCase();
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+
+  const options: WorkspaceSelectOption[] = items.map((it) => ({
+    path: it.path,
+    label: (counts.get(it.name.toLowerCase()) ?? 0) <= 1 ? it.name : parentAndLeafLabel(it.path),
+    ...(it.projectId ? { projectId: it.projectId } : {}),
+  }));
+
+  return { options, selectedValue };
+}
+
+export function resolveProjectIdForWorkspace(
+  projects: readonly AgyProjectOption[],
+  workspace: string | undefined | null,
+): string | null {
+  const cur = (workspace ?? '').trim();
+  if (!cur) return null;
+  const curKey = normalizeWorkspacePathKey(cur);
+  if (!curKey) return null;
+
+  for (const p of projects) {
+    const pKey = normalizeWorkspacePathKey(p.workspacePath);
+    if (pKey && pKey === curKey) return p.projectId || p.id || null;
+  }
+
+  for (const p of projects) {
+    for (const env of p.environments ?? []) {
+      const envKey = normalizeWorkspacePathKey(env.workspacePath);
+      if (envKey && envKey === curKey) return p.projectId || p.id || null;
+    }
+  }
+
+  let bestAncestor: { id: string; len: number } | null = null;
+  for (const p of projects) {
+    const pKey = normalizeWorkspacePathKey(p.workspacePath);
+    if (pKey && pKey !== '/' && curKey.startsWith(`${pKey}/`)) {
+      const id = p.projectId || p.id;
+      if (id && (!bestAncestor || pKey.length > bestAncestor.len)) {
+        bestAncestor = { id, len: pKey.length };
+      }
+    }
+  }
+  if (bestAncestor) return bestAncestor.id;
+
+  if (!/[\\/:]/u.test(cur)) {
+    const lower = cur.toLowerCase();
+    const matches = projects.filter(
+      (p) =>
+        (p.name?.trim().toLowerCase() ?? '') === lower ||
+        leafFolderName(p.workspacePath || '').toLowerCase() === lower,
+    );
+    if (matches.length === 1) return matches[0].projectId || matches[0].id || null;
+  }
+
+  return null;
+}

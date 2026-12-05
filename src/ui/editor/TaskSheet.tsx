@@ -1,10 +1,18 @@
 import type { AgyModelOption, AgyProjectOption, NoteRun, NoteSchedule, ScheduleMode, TaskStatus } from '../../shared/types';
+import { resolveWorkspaceSelectState } from '../../shared/project-filter';
 import { AlarmClock, CalendarDays, ChevronDown, ChevronRight, ChevronRightCircle, Folder, Loader2, Play, RefreshCw, RotateCcw } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
-import { fmtCountdown, fmtDate, fmtFull, folderNameOf, fromDateInput, toDateInput } from '../components/format';
+import { fmtCountdown, fmtDate, fmtFull, fromDateInput, toDateInput } from '../components/format';
 import { useNow, usePresence } from '../components/motion';
 import { nextFireAt } from '../components/schedule';
-import { LANES, MODEL_OPTIONS, formatModelLabel, laneLabel } from '../components/tokens';
+import {
+  LANES,
+  MODEL_OPTIONS,
+  formatDefaultModelOptionLabel,
+  formatModelLabel,
+  laneLabel,
+  resolveModelDisplayName,
+} from '../components/tokens';
 import { LaneRunBlock } from './LaneRunBlock';
 import type { MediaAssetBridge } from './NoteMediaViews';
 
@@ -78,28 +86,7 @@ export function describeSchedule(s: NoteSchedule): string {
 }
 
 export function buildWorkspaceOptions(projects: AgyProjectOption[], currentWorkspace: string) {
-  const items: Array<{ path: string; name: string }> = [];
-  const seen = new Set<string>();
-  for (const p of projects) {
-    const wp = (p.workspacePath || '').trim();
-    if (!wp || seen.has(wp.toLowerCase())) continue;
-    seen.add(wp.toLowerCase());
-    items.push({ path: wp, name: folderNameOf(wp) || p.name || wp });
-  }
-  const cur = currentWorkspace.trim();
-  if (cur && !seen.has(cur.toLowerCase())) {
-    items.push({ path: cur, name: folderNameOf(cur) || cur });
-  }
-  const counts = new Map<string, number>();
-  for (const it of items) {
-    counts.set(it.name, (counts.get(it.name) ?? 0) + 1);
-  }
-  return items.map((it) => {
-    if ((counts.get(it.name) ?? 0) <= 1) return { path: it.path, label: it.name };
-    const parts = it.path.replace(/[\\/]+$/u, '').split(/[\\/]/u);
-    const parent = parts.length >= 2 ? parts[parts.length - 2] : '';
-    return { path: it.path, label: parent ? `${parent}/${it.name}` : it.path };
-  });
+  return resolveWorkspaceSelectState(projects, currentWorkspace).options;
 }
 
 export interface TaskSheetProps {
@@ -112,6 +99,7 @@ export interface TaskSheetProps {
   workspaceError: boolean;
   dueAt: number | null;
   modelValue: string;
+  defaultModel?: string;
   schedule: NoteSchedule | undefined;
   run: NoteRun | undefined;
   projects: AgyProjectOption[];
@@ -139,6 +127,7 @@ export function TaskSheet({
   workspaceError,
   dueAt,
   modelValue,
+  defaultModel,
   schedule,
   run,
   projects,
@@ -159,7 +148,10 @@ export function TaskSheet({
   const [schedDetailsOpen, setSchedDetailsOpen] = useState(false);
   const [runExpanded, setRunExpanded] = useState(() => taskStatus === 'done' || taskStatus === 'failed');
 
-  const workspaceOpts = useMemo(() => buildWorkspaceOptions(projects, workspace), [projects, workspace]);
+  const { options: workspaceOpts, selectedValue: selectedWorkspace } = useMemo(
+    () => resolveWorkspaceSelectState(projects, workspace),
+    [projects, workspace],
+  );
   const modelOptions = useMemo(() => {
     if (models && models.length > 0) {
       return models.map((m) => ({
@@ -173,6 +165,19 @@ export function TaskSheet({
     }));
   }, [models]);
   const knownModel = modelValue === '' || modelOptions.some((m) => m.value === modelValue);
+  const defaultModelName = useMemo(
+    () => resolveModelDisplayName(defaultModel, models),
+    [defaultModel, models],
+  );
+  const defaultModelOptionLabel = useMemo(
+    () => formatDefaultModelOptionLabel(defaultModel, models),
+    [defaultModel, models],
+  );
+  const modelSelectTitle = modelValue
+    ? `当前任务已单独指定模型：${resolveModelDisplayName(modelValue, models)}`
+    : defaultModelName
+      ? `当前跟随设置默认派发模型：${defaultModelName}（修改全局设置后会同步生效）`
+      : '当前跟随 Antigravity 宿主默认模型';
 
   const intervalMins = schedule?.everyMin ?? 30;
   const intervalIsHours = intervalMins >= 60 && intervalMins % 60 === 0;
@@ -278,8 +283,8 @@ export function TaskSheet({
             <select
               className="neInlineSelect"
               aria-label="任务执行工作区"
-              title={workspace || '选择任务执行工作区'}
-              value={workspace}
+              title={selectedWorkspace || workspace || '选择任务执行工作区'}
+              value={selectedWorkspace}
               disabled={disabled}
               onChange={(e) => onWorkspaceChange(e.target.value)}
             >
@@ -318,12 +323,12 @@ export function TaskSheet({
             <select
               className="neInlineSelect"
               aria-label="任务执行模型"
-              title="选择执行模型（留空使用全局默认）"
+              title={modelSelectTitle}
               value={modelValue}
               disabled={disabled}
               onChange={(e) => onModelChange(e.target.value)}
             >
-              <option value="">默认</option>
+              <option value="">{defaultModelOptionLabel}</option>
               {modelOptions.map((m) => (
                 <option key={m.value} value={m.value}>
                   {m.label}

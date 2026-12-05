@@ -34,8 +34,15 @@ import {
   buildProjectFilterOptions,
   matchesProjectFilter,
   normalizeWorkspacePathKey,
+  resolveProjectIdForWorkspace,
   resolveWorkspaceFilterInput,
+  resolveWorkspaceSelectState,
 } from '../src/shared/project-filter.ts';
+import {
+  HOST_DEFAULT_MODEL_LABEL,
+  formatDefaultModelOptionLabel,
+  resolveModelDisplayName,
+} from '../src/ui/components/tokens.ts';
 
 async function withTempDir(fn) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'agy-notes-test-'));
@@ -602,4 +609,83 @@ test('project-filter: normalizes paths, disambiguates duplicate names, and match
     notes.filter((n) => !n.archived && matchesProjectFilter(n, PROJECT_FILTER_ALL, wallScope.options)).length,
     6,
   );
+});
+
+test('project-filter: resolveWorkspaceSelectState preserves exact select invariant across casing/slashes/URIs/names', () => {
+  const projects = [
+    {
+      id: 'proj-notes',
+      projectId: 'proj-notes',
+      name: 'agy-plugin-notes',
+      workspacePath: 'D:\\Development\\Projects\\agy-plugin-notes',
+      environments: [
+        { id: 'env-wt', name: 'wt', workspacePath: 'C:\\worktrees\\notes-wt' },
+      ],
+    },
+    {
+      id: 'proj-work-api',
+      projectId: 'proj-work-api',
+      name: 'api',
+      workspacePath: 'C:\\work\\api',
+    },
+    {
+      id: 'proj-lab-api',
+      projectId: 'proj-lab-api',
+      name: 'api',
+      workspacePath: 'D:\\lab\\api',
+    },
+  ];
+
+  // Lowercase drive letter (typical Windows agent workspace path) matches canonical project without duplicating
+  const lowerDrive = resolveWorkspaceSelectState(projects, 'd:\\Development\\Projects\\agy-plugin-notes');
+  assert.equal(lowerDrive.selectedValue, 'D:\\Development\\Projects\\agy-plugin-notes');
+  assert.equal(lowerDrive.options.length, 3);
+  assert.ok(lowerDrive.options.some((o) => o.path === lowerDrive.selectedValue));
+
+  // Forward slashes + trailing slash + file:// URI all match canonical option
+  for (const variant of [
+    'D:/Development/Projects/agy-plugin-notes/',
+    'file:///d%3A/Development/Projects/agy-plugin-notes',
+    '  d:\\development\\projects\\agy-plugin-notes\\  ',
+    'agy-plugin-notes',
+  ]) {
+    const res = resolveWorkspaceSelectState(projects, variant);
+    assert.equal(res.selectedValue, 'D:\\Development\\Projects\\agy-plugin-notes', `variant=${variant}`);
+    assert.equal(res.options.length, 3, `no duplicate for variant=${variant}`);
+    assert.ok(res.options.some((o) => o.path === res.selectedValue));
+  }
+
+  // Ambiguous bare name falls back to its own selectable option rather than empty placeholder
+  const ambiguous = resolveWorkspaceSelectState(projects, 'api');
+  assert.equal(ambiguous.selectedValue, 'api');
+  assert.ok(ambiguous.options.some((o) => o.path === 'api'));
+
+  // Subfolder & worktree paths stay selectable and still resolve parent projectId
+  const sub = resolveWorkspaceSelectState(projects, 'D:\\Development\\Projects\\agy-plugin-notes\\src\\ui');
+  assert.equal(sub.selectedValue, 'D:\\Development\\Projects\\agy-plugin-notes\\src\\ui');
+  assert.ok(sub.options.some((o) => o.path === sub.selectedValue));
+  assert.equal(resolveProjectIdForWorkspace(projects, sub.selectedValue), 'proj-notes');
+
+  assert.equal(resolveProjectIdForWorkspace(projects, 'c:/worktrees/notes-wt/'), 'proj-notes');
+  assert.equal(resolveProjectIdForWorkspace(projects, 'd:\\Development\\Projects\\agy-plugin-notes'), 'proj-notes');
+  assert.equal(resolveProjectIdForWorkspace(projects, 'agy-plugin-notes'), 'proj-notes');
+
+  // Empty workspace selects empty placeholder
+  const empty = resolveWorkspaceSelectState(projects, '');
+  assert.equal(empty.selectedValue, '');
+});
+
+test('tokens: formats Settings host default and Editor inherited default model labels', () => {
+  const models = [
+    { id: 'MODEL_NEON_HIGH', label: 'Gemini 4 Neon (High)', tagTitle: 'New' },
+    { id: 'MODEL_CLAUDE_OPUS', label: 'Claude Opus 5.5 (High)' },
+  ];
+
+  assert.equal(HOST_DEFAULT_MODEL_LABEL, '跟随宿主默认');
+  assert.equal(resolveModelDisplayName('MODEL_NEON_HIGH', models), 'Gemini 4 Neon (High)');
+  assert.equal(formatDefaultModelOptionLabel('MODEL_NEON_HIGH', models), '默认（Gemini 4 Neon (High)）');
+  assert.equal(formatDefaultModelOptionLabel('', models), '默认（跟随宿主）');
+  assert.equal(formatDefaultModelOptionLabel(undefined, models), '默认（跟随宿主）');
+  assert.equal(formatDefaultModelOptionLabel('pro', []), '默认（Pro）');
+  assert.equal(formatDefaultModelOptionLabel('MODEL_LEGACY_X', models), '默认（MODEL_LEGACY_X）');
 });

@@ -24,6 +24,7 @@ import type {
   DshDetectResult,
   DshImportResult,
   NoteCreateInput,
+  NoteLane,
   NoteRecord,
   NotesPublicSettings,
   NotesSettings,
@@ -757,13 +758,33 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
       _meta: { ui: { visibility: ['model', 'app'] } },
     },
     async (args) => {
+      let workspace = args.workspace?.trim() || undefined;
+      let projectId: string | undefined;
+      let lane: NoteLane | undefined;
+      if (workspace) {
+        const resolved = await projectResolver.resolveWorkspaceToProject(workspace).catch(() => null);
+        if (resolved?.matchedProject) {
+          workspace = resolved.workspacePath || resolved.matchedProject.workspacePath;
+          if (resolved.projectId) projectId = resolved.projectId;
+          if (args.laneStatus && resolved.environmentId) {
+            lane = { status: args.laneStatus, environmentId: resolved.environmentId };
+          }
+        } else if (
+          resolved?.workspacePath &&
+          (/^file:\/\//iu.test(workspace) ||
+            (process.platform === 'win32' ? /^[A-Za-z]:/u.test(workspace) : workspace.startsWith('/')))
+        ) {
+          workspace = resolved.workspacePath;
+        }
+      }
       const note = await noteStore.create({
         title: args.title,
         text: args.text,
         color: args.color,
-        laneStatus: args.laneStatus,
+        ...(lane ? { lane } : { laneStatus: args.laneStatus }),
         dueAt: args.dueAt,
-        workspace: args.workspace,
+        workspace,
+        projectId,
         origin: 'agent',
       });
       return jsonToolSuccess(renderNoteText(note), { ...note });

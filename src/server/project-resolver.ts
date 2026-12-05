@@ -256,8 +256,13 @@ export function createProjectResolver(options: ProjectResolverOptions = {}): Pro
     explicitProjectId?: string | null,
     explicitEnvironmentId?: string | null,
   ): Promise<ResolvedProjectBinding> {
-    const cleanWorkspace = workspacePath?.trim()
-      ? decodeWorkspaceUriToPath(workspacePath.trim(), platform)
+    const rawTrimmed = workspacePath?.trim() || '';
+    const isBareName =
+      Boolean(rawTrimmed) && !/^file:\/\//iu.test(rawTrimmed) && !/[\\/:]/u.test(rawTrimmed);
+    const cleanWorkspace = rawTrimmed
+      ? isBareName
+        ? rawTrimmed
+        : decodeWorkspaceUriToPath(rawTrimmed, platform)
       : '';
     const projects = await listProjects();
 
@@ -288,7 +293,7 @@ export function createProjectResolver(options: ProjectResolverOptions = {}): Pro
       if (normalizeWorkspaceCompareKey(proj.workspacePath, platform) === targetKey) {
         return {
           projectId: proj.id,
-          workspacePath: cleanWorkspace,
+          workspacePath: proj.workspacePath,
           matchedProject: proj,
         };
       }
@@ -301,7 +306,7 @@ export function createProjectResolver(options: ProjectResolverOptions = {}): Pro
           return {
             projectId: proj.id,
             environmentId: env.id,
-            workspacePath: cleanWorkspace,
+            workspacePath: env.workspacePath,
             matchedProject: proj,
           };
         }
@@ -336,7 +341,7 @@ export function createProjectResolver(options: ProjectResolverOptions = {}): Pro
     if (leafMatches.length === 1) {
       return {
         projectId: leafMatches[0].id,
-        workspacePath: cleanWorkspace,
+        workspacePath: isBareName ? leafMatches[0].workspacePath : cleanWorkspace,
         matchedProject: leafMatches[0],
       };
     }

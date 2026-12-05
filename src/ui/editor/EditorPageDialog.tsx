@@ -7,6 +7,7 @@ import type {
   TaskStatus,
 } from '../../shared/types';
 import { normalizeModelIdentifier } from '../../shared/constants';
+import { resolveProjectIdForWorkspace, resolveWorkspaceSelectState } from '../../shared/project-filter';
 import {
   AlertTriangle,
   Check,
@@ -27,7 +28,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { ImageLightbox } from './ImageLightbox';
 import type { LightboxSession } from './lightbox-utils';
 import { NoteEditor } from './NoteEditor';
-import { TaskSheet, buildWorkspaceOptions, describeSchedule } from './TaskSheet';
+import { TaskSheet, describeSchedule } from './TaskSheet';
 import { nextFireAt } from '../components/schedule';
 import './editor.css';
 
@@ -55,6 +56,7 @@ export interface EditorPageDialogProps {
     workspace?: string;
   };
   defaultTitle: string;
+  defaultModel?: string;
   projects: AgyProjectOption[];
   models?: AgyModelOption[];
   bridge: NotesEditorBridge;
@@ -90,19 +92,13 @@ function buildSignature(d: DraftSignatureInput): string {
   ]);
 }
 
-function resolveProjectId(projects: AgyProjectOption[], workspace: string): string | null {
-  const w = workspace.trim().replace(/[\\/]+$/u, '').toLowerCase();
-  if (!w) return null;
-  const hit = projects.find((p) => (p.workspacePath || '').trim().replace(/[\\/]+$/u, '').toLowerCase() === w);
-  return hit?.projectId ?? null;
-}
-
 function EditorSession({
   open,
   mode,
   note,
   initialDraft,
   defaultTitle,
+  defaultModel,
   projects,
   models,
   bridge,
@@ -236,14 +232,17 @@ function EditorSession({
 
   const runningLocked = savedNote?.lane?.status === 'running';
   const meta = colorMeta(color);
-  const plainWorkspaceOpts = useMemo(
-    () => buildWorkspaceOptions(projects, workspace),
+  const { options: plainWorkspaceOpts, selectedValue: selectedPlainWsValue } = useMemo(
+    () => resolveWorkspaceSelectState(projects, workspace),
     [projects, workspace],
   );
   const selectedPlainWsLabel = useMemo(() => {
-    if (!workspace.trim()) return '无关联项目';
-    return plainWorkspaceOpts.find((o) => o.path === workspace)?.label ?? (folderNameOf(workspace) || workspace);
-  }, [workspace, plainWorkspaceOpts]);
+    if (!selectedPlainWsValue) return '无关联项目';
+    return (
+      plainWorkspaceOpts.find((o) => o.path === selectedPlainWsValue)?.label ??
+      (folderNameOf(selectedPlainWsValue) || selectedPlainWsValue)
+    );
+  }, [selectedPlainWsValue, plainWorkspaceOpts]);
 
   // Sync external note updates (e.g. background dispatch/settlement while open)
   useEffect(() => {
@@ -289,7 +288,10 @@ function EditorSession({
     (snap: DraftSignatureInput, existing: NoteRecord | null) => {
       const resolvedTitle = snap.title.trim() || defaultTitle || '新便签';
       const trimmedWs = snap.workspace.trim();
-      const projectId = resolveProjectId(projects, trimmedWs);
+      const canonicalWs = trimmedWs
+        ? resolveWorkspaceSelectState(projects, trimmedWs).selectedValue || trimmedWs
+        : '';
+      const projectId = resolveProjectIdForWorkspace(projects, canonicalWs);
 
       const data: Record<string, any> = {
         title: resolvedTitle,
@@ -300,8 +302,8 @@ function EditorSession({
       if (snap.dueAt !== null) data.dueAt = snap.dueAt;
       else if (existing?.dueAt !== undefined) data.dueAt = null;
 
-      if (trimmedWs) {
-        data.workspace = trimmedWs;
+      if (canonicalWs) {
+        data.workspace = canonicalWs;
         if (projectId) data.projectId = projectId;
         else if (existing?.projectId !== undefined) data.projectId = null;
       } else if (existing?.workspace !== undefined) {
@@ -315,6 +317,7 @@ function EditorSession({
           status: existing?.lane?.status === 'running' ? 'running' : snap.taskStatus,
         };
         if (snap.modelValue) lane.model = snap.modelValue;
+        else if (existing?.lane?.model !== undefined) lane.model = '';
         else delete lane.model;
         data.lane = lane;
         if (!existing) data.laneStatus = snap.taskStatus;
@@ -792,7 +795,7 @@ function EditorSession({
                           </button>
                           {plainWorkspaceOpts.length > 0 ? <div className="projectPopoverSep" role="separator" /> : null}
                           {plainWorkspaceOpts.map((opt) => {
-                            const active = workspace === opt.path;
+                            const active = selectedPlainWsValue === opt.path;
                             return (
                               <button
                                 key={opt.path}
@@ -974,6 +977,7 @@ function EditorSession({
             workspaceError={workspaceError}
             dueAt={dueAt}
             modelValue={modelValue}
+            defaultModel={defaultModel}
             schedule={schedule}
             run={savedNote?.lane?.run}
             projects={projects}

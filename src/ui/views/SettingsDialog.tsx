@@ -26,7 +26,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fmtFull } from '../components/format';
 import { useDialogFocus, usePresence } from '../components/motion';
-import { formatModelLabel } from '../components/tokens';
+import { HOST_DEFAULT_MODEL_LABEL, formatModelLabel } from '../components/tokens';
 import {
   INSTALL_PROGRESS_LABELS,
   compareSemver,
@@ -532,10 +532,11 @@ export function SettingsDialog({
                     <select
                       id="s-def-model"
                       className="field"
+                      title="新建或未单独指定模型的任务将使用此模型；选择「跟随宿主默认」时由 Antigravity 宿主决定"
                       value={defaultModel}
                       onChange={(e) => setDefaultModel(e.target.value)}
                     >
-                      <option value="">默认</option>
+                      <option value="">{HOST_DEFAULT_MODEL_LABEL}</option>
                       {models.map((m) => (
                         <option key={m.id} value={m.id}>
                           {formatModelLabel(m)}
