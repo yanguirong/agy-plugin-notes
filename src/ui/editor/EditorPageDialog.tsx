@@ -24,6 +24,8 @@ import { fmtDate, fmtTime, folderNameOf } from '../components/format';
 import { useDialogFocus, useDismiss, usePresence } from '../components/motion';
 import { COLOR_META, colorMeta } from '../components/tokens';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ImageLightbox } from './ImageLightbox';
+import type { LightboxSession } from './lightbox-utils';
 import { NoteEditor } from './NoteEditor';
 import { TaskSheet, buildWorkspaceOptions, describeSchedule } from './TaskSheet';
 import { nextFireAt } from '../components/schedule';
@@ -182,6 +184,17 @@ function EditorSession({
   const pointerDownOnBackdrop = useRef(false);
   const closePopoversRef = useRef<(() => boolean) | null>(null);
   const hasUserEditedRef = useRef(false);
+  const [lightboxSession, setLightboxSession] = useState<LightboxSession | null>(null);
+  useEffect(() => {
+    if (!open) setLightboxSession(null);
+  }, [open]);
+  const editorBridge = useMemo(
+    () => ({
+      ...bridge,
+      onPreviewImage: (session: LightboxSession) => setLightboxSession(session),
+    }),
+    [bridge],
+  );
   useDialogFocus(stageRef, open);
   const sheetWanted = taskOn && sheetOpen;
   const taskPresence = usePresence(taskOn, 320);
@@ -506,6 +519,10 @@ function EditorSession({
   );
 
   const requestClose = useCallback(() => {
+    if (lightboxSession) {
+      setLightboxSession(null);
+      return;
+    }
     if (wsPopOpen) {
       setWsPopOpen(false);
       return;
@@ -520,12 +537,12 @@ function EditorSession({
       return;
     }
     setDirtyConfirmOpen(true);
-  }, [wsPopOpen, isDirty, onClose]);
+  }, [lightboxSession, wsPopOpen, isDirty, onClose]);
 
   // Global keyboard shortcuts: Ctrl+S, Ctrl+Enter, Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (dirtyConfirmOpen || pendingSchedule || resetConfirmOpen) return;
+      if (dirtyConfirmOpen || pendingSchedule || resetConfirmOpen || lightboxSession) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         e.stopPropagation();
@@ -552,7 +569,7 @@ function EditorSession({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [dirtyConfirmOpen, pendingSchedule, resetConfirmOpen, clearAutoTimer, runAutoSave, performSave, requestClose]);
+  }, [dirtyConfirmOpen, pendingSchedule, resetConfirmOpen, lightboxSession, clearAutoTimer, runAutoSave, performSave, requestClose]);
 
   const handleDispatchFromSheet = async () => {
     if (!onDispatch || actionBusy || savingRef.current) return;
@@ -683,7 +700,7 @@ function EditorSession({
         {/* Rich Markdown Editor */}
         <NoteEditor
           initialMarkdown={body}
-          bridge={bridge}
+          bridge={editorBridge}
           closePopoversRef={closePopoversRef}
           onInitialNormalize={handleInitialNormalize}
           onError={(msg) => setErrorMsg(msg)}
@@ -961,7 +978,7 @@ function EditorSession({
             run={savedNote?.lane?.run}
             projects={projects}
             models={models}
-            bridge={bridge}
+            bridge={editorBridge}
             savedNoteId={currentId}
             onStatusChange={(next) => {
               if (savingRef.current) return;
@@ -1071,6 +1088,13 @@ function EditorSession({
         void executeResetFromSheet();
       }}
       onCancel={() => setResetConfirmOpen(false)}
+    />
+
+    {/* Unified Image Lightbox (shared by NoteEditor & LaneRunBlock) */}
+    <ImageLightbox
+      session={lightboxSession}
+      getAsset={bridge.getAsset}
+      onClose={() => setLightboxSession(null)}
     />
   </div>
   );

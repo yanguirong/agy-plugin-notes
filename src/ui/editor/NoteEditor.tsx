@@ -23,13 +23,9 @@ import {
   Trash2,
   Undo2,
   Unlink,
-  X,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { useDialogFocus, useDismiss, usePresence } from '../components/motion';
+import { useDismiss, usePresence } from '../components/motion';
 import { CODE_LANGUAGES, toggleNoteCodeBlock } from './noteCodeBlock';
 import { buildMediaExtensions, type MediaAssetBridge } from './NoteMediaViews';
 import { buildNoteRichTextExtensions, getEditorMarkdown } from './noteRichText';
@@ -133,14 +129,6 @@ export function NoteEditor({
   const [compactToolbar, setCompactToolbar] = useState<boolean>(() =>
     typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 480px)').matches),
   );
-  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
-  const [lightboxZoomed, setLightboxZoomed] = useState(false);
-  const lastLightboxRef = useRef<{ src: string; alt: string } | null>(null);
-  if (lightbox) lastLightboxRef.current = lightbox;
-  const displayLightbox = lightbox ?? lastLightboxRef.current;
-  const lightboxRef = useRef<HTMLDivElement | null>(null);
-  const lightboxPresence = usePresence(Boolean(lightbox), 180);
-  useDialogFocus(lightboxRef, Boolean(lightbox));
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -175,10 +163,7 @@ export function NoteEditor({
     const { ImageExt, FileExt } = buildMediaExtensions({
       getAsset: (ref) => bridgeRef.current.getAsset(ref),
       openFile: (ref, displayName) => bridgeRef.current.openFile(ref, displayName),
-      onPreviewImage: (img) => {
-        setLightboxZoomed(false);
-        setLightbox(img);
-      },
+      onPreviewImage: (session) => bridgeRef.current.onPreviewImage?.(session),
     });
     return buildNoteRichTextExtensions({
       readonly: false,
@@ -233,10 +218,6 @@ export function NoteEditor({
   useEffect(() => {
     if (!closePopoversRef) return;
     closePopoversRef.current = () => {
-      if (lightbox) {
-        setLightbox(null);
-        return true;
-      }
       if (headingOpen || linkOpen || tableOpen || moreOpen) {
         setHeadingOpen(false);
         setLinkOpen(false);
@@ -250,7 +231,7 @@ export function NoteEditor({
     return () => {
       closePopoversRef.current = null;
     };
-  }, [closePopoversRef, lightbox, headingOpen, linkOpen, tableOpen, moreOpen]);
+  }, [closePopoversRef, headingOpen, linkOpen, tableOpen, moreOpen]);
 
   const openLinkEditor = useCallback((ed: Editor) => {
     setHeadingOpen(false);
@@ -1100,55 +1081,6 @@ export function NoteEditor({
           <EditorContent editor={editor} />
         </div>
       </div>
-
-      {lightboxPresence.mounted && displayLightbox && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              ref={lightboxRef}
-              className="neLightboxOverlay"
-              data-state={lightboxPresence.state}
-              role="dialog"
-              aria-modal="true"
-              aria-label={displayLightbox.alt || '图片预览'}
-              onClick={() => setLightbox(null)}
-            >
-              <div className="neLightboxBar" onClick={(e) => e.stopPropagation()}>
-                <button
-                  type="button"
-                  className="neLightboxBtn"
-                  title={lightboxZoomed ? '适应窗口' : '原图大小'}
-                  aria-label={lightboxZoomed ? '适应窗口' : '原图大小'}
-                  aria-pressed={lightboxZoomed}
-                  onClick={() => setLightboxZoomed((z) => !z)}
-                >
-                  {lightboxZoomed ? <ZoomOut size={16} /> : <ZoomIn size={16} />}
-                </button>
-                <button
-                  type="button"
-                  className="neLightboxBtn"
-                  title="关闭 (Esc)"
-                  aria-label="关闭图片预览"
-                  onClick={() => setLightbox(null)}
-                >
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="neLightboxStage" data-zoomed={lightboxZoomed ? 'true' : undefined}>
-                <img
-                  className="neLightboxImg"
-                  src={displayLightbox.src}
-                  alt={displayLightbox.alt}
-                  draggable={false}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setLightboxZoomed((z) => !z);
-                  }}
-                />
-              </div>
-            </div>,
-            document.body,
-          )
-        : null}
     </div>
   );
 }
