@@ -1,13 +1,24 @@
-import { CalendarDays, ChevronLeft, ChevronRight, Clock, X } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Clock, ListFilter, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FloatingPopover } from './FloatingPopover';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'] as const;
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = Array.from({ length: 60 }, (_, i) => i);
+const QUICK_TIME_PRESETS: ReadonlyArray<{ label: string; h: number; m: number }> = [
+  { label: '09:00', h: 9, m: 0 },
+  { label: '14:00', h: 14, m: 0 },
+  { label: '18:00', h: 18, m: 0 },
+];
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
+}
+
+/** Wraps an integer cyclically inside `[0, max]` (e.g. `23 + 1 -> 0`, `0 - 1 -> 23`). */
+export function wrapCycle(value: number, delta: number, max: number): number {
+  const mod = max + 1;
+  return (((value + delta) % mod) + mod) % mod;
 }
 
 function sameLocalDay(a: Date, b: Date): boolean {
@@ -31,14 +42,20 @@ function parseTimeStr(raw: string | undefined): { h: number; m: number } {
 export interface DatePickerProps {
   /** Timestamp in ms, or null/undefined when unset. */
   value: number | null | undefined;
-  /** Called with local midnight (or end-of-day/datetime depending on `valueMode`) or null when cleared. */
-  onChange: (nextTs: number | null) => void;
+  /** Called with local midnight (or end-of-day/datetime depending on `valueMode`/`hasTime`) or null when cleared. */
+  onChange: (nextTs: number | null, hasTime?: boolean) => void;
   /**
    * - `start-of-day`: emits local 00:00:00.000 (used for due dates).
    * - `end-of-day`: emits local 23:59:59.999 (used for schedule endAt).
    * - `datetime`: includes integrated HH:MM selector and emits exact timestamp (used for one-shot schedules).
    */
   valueMode?: 'start-of-day' | 'end-of-day' | 'datetime';
+  /** Enables an optional HH:MM toggle inside a date picker (used for due dates with optional time). */
+  optionalTime?: boolean;
+  /** Controlled flag indicating whether `value` currently includes an explicit HH:MM time. */
+  hasTime?: boolean;
+  /** Default HH:MM used when enabling `optionalTime` on a date-only value. */
+  defaultTime?: string;
   clearable?: boolean;
   placeholder?: string;
   ariaLabel?: string;
@@ -56,6 +73,9 @@ export function DatePicker({
   value,
   onChange,
   valueMode = 'start-of-day',
+  optionalTime = false,
+  hasTime = false,
+  defaultTime = '09:00',
   clearable = true,
   placeholder = '年 / 月 / 日',
   ariaLabel = '选择日期',
@@ -64,8 +84,15 @@ export function DatePicker({
   renderTrigger,
 }: DatePickerProps) {
   const [open, setOpen] = useState(false);
+  const [panelMode, setPanelMode] = useState<'date' | 'time'>('date');
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const hourSegRef = useRef<HTMLButtonElement | null>(null);
+  const minSegRef = useRef<HTMLButtonElement | null>(null);
+  const hourCellRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const minCellRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
   const withTime = valueMode === 'datetime';
+  const showTimeInputs = withTime || (optionalTime && hasTime);
 
   const selectedDate = useMemo(() => (value ? new Date(value) : null), [value]);
   const [cursor, setCursor] = useState(() => {
@@ -78,32 +105,67 @@ export function DatePicker({
   }, [disabled, open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPanelMode('date');
+      return;
+    }
     const base = value ? new Date(value) : new Date();
     setCursor({ y: base.getFullYear(), m: base.getMonth() });
   }, [open, value]);
 
+  useEffect(() => {
+    if (!showTimeInputs && panelMode === 'time') {
+      setPanelMode('date');
+    }
+  }, [showTimeInputs, panelMode]);
+
   const today = useMemo(() => new Date(), [open]);
   const cells = useMemo(() => buildMonthGrid(cursor.y, cursor.m), [cursor.y, cursor.m]);
 
-  const curHour = selectedDate ? selectedDate.getHours() : 9;
-  const curMin = selectedDate ? selectedDate.getMinutes() : 0;
+  const fallbackHM = useMemo(() => parseTimeStr(defaultTime), [defaultTime]);
+  const curHour = selectedDate && showTimeInputs ? selectedDate.getHours() : fallbackHM.h;
+  const curMin = selectedDate && showTimeInputs ? selectedDate.getMinutes() : fallbackHM.m;
 
-  const emitDate = (year: number, month: number, day: number, hour = curHour, min = curMin) => {
+  useEffect(() => {
+    if (!open || panelMode !== 'time') return;
+    requestAnimationFrame(() => {
+      hourCellRefs.current[curHour]?.scrollIntoView({ block: 'center' });
+      minCellRefs.current[curMin]?.scrollIntoView({ block: 'center' });
+    });
+  }, [open, panelMode, curHour, curMin]);
+
+  const emitDate = (
+    year: number,
+    month: number,
+    day: number,
+    hour = curHour,
+    min = curMin,
+    explicitTime = showTimeInputs,
+  ) => {
     if (valueMode === 'end-of-day') {
-      onChange(new Date(year, month, day, 23, 59, 59, 999).getTime());
-    } else if (valueMode === 'datetime') {
-      onChange(new Date(year, month, day, hour, min, 0, 0).getTime());
+      onChange(new Date(year, month, day, 23, 59, 59, 999).getTime(), false);
+    } else if (withTime || (optionalTime && explicitTime)) {
+      onChange(new Date(year, month, day, hour, min, 0, 0).getTime(), true);
     } else {
-      onChange(new Date(year, month, day, 0, 0, 0, 0).getTime());
+      onChange(new Date(year, month, day, 0, 0, 0, 0).getTime(), false);
     }
+  };
+
+  const emitTimeOnly = (h: number, m: number) => {
+    const base = selectedDate ?? new Date();
+    emitDate(base.getFullYear(), base.getMonth(), base.getDate(), h, m, true);
   };
 
   const formatted = useMemo(() => {
     if (!selectedDate) return '';
     const d = `${selectedDate.getFullYear()}-${pad2(selectedDate.getMonth() + 1)}-${pad2(selectedDate.getDate())}`;
-    return withTime ? `${d} ${pad2(selectedDate.getHours())}:${pad2(selectedDate.getMinutes())}` : d;
-  }, [selectedDate, withTime]);
+    return showTimeInputs ? `${d} ${pad2(selectedDate.getHours())}:${pad2(selectedDate.getMinutes())}` : d;
+  }, [selectedDate, showTimeInputs]);
+
+  const activeDateShort = useMemo(() => {
+    const d = selectedDate ?? today;
+    return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  }, [selectedDate, today]);
 
   const stepMonth = (delta: number) => {
     const d = new Date(cursor.y, cursor.m + delta, 1);
@@ -152,7 +214,7 @@ export function DatePicker({
               title="清除日期"
               onClick={(e) => {
                 e.stopPropagation();
-                onChange(null);
+                onChange(null, false);
               }}
             >
               <X size={11} aria-hidden="true" />
@@ -165,99 +227,238 @@ export function DatePicker({
         open={open}
         anchorRef={triggerRef}
         onClose={() => close(false)}
-        onEscape={() => close(true)}
+        onEscape={() => {
+          if (panelMode === 'time') setPanelMode('date');
+          else close(true);
+        }}
         align={align}
-        minWidth={252}
+        minWidth={256}
         maxWidth={276}
         className="dpPopover"
         role="dialog"
         ariaLabel={ariaLabel}
       >
         <div className="dpHead">
-          <button
-            type="button"
-            className="iconBtn sm"
-            aria-label="上个月"
-            title="上个月"
-            onClick={() => stepMonth(-1)}
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <span className="dpMonthLabel">
-            {cursor.y} 年 {cursor.m + 1} 月
-          </span>
-          <button
-            type="button"
-            className="iconBtn sm"
-            aria-label="下个月"
-            title="下个月"
-            onClick={() => stepMonth(1)}
-          >
-            <ChevronRight size={14} />
-          </button>
-        </div>
-
-        <div className="dpWeekdays" aria-hidden="true">
-          {WEEKDAYS.map((w) => (
-            <span key={w} className="dpWeekday">
-              {w}
-            </span>
-          ))}
-        </div>
-
-        <div className="dpGrid" role="grid" aria-label={`${cursor.y} 年 ${cursor.m + 1} 月`}>
-          {cells.map((cell) => {
-            const outside = cell.getMonth() !== cursor.m;
-            const isToday = sameLocalDay(cell, today);
-            const isSelected = Boolean(selectedDate && sameLocalDay(cell, selectedDate));
-            return (
+          {panelMode === 'time' ? (
+            <>
               <button
-                key={cell.getTime()}
                 type="button"
-                className="dpCell"
-                data-outside={outside || undefined}
-                data-today={isToday || undefined}
-                aria-selected={isSelected}
-                aria-label={`${cell.getFullYear()}年${cell.getMonth() + 1}月${cell.getDate()}日`}
-                onClick={() => {
-                  emitDate(cell.getFullYear(), cell.getMonth(), cell.getDate());
-                  if (!withTime) close(true);
-                }}
+                className="dpBackDateBtn"
+                onClick={() => setPanelMode('date')}
               >
-                {cell.getDate()}
+                <ChevronLeft size={14} aria-hidden="true" />
+                <span>返回日历</span>
               </button>
-            );
-          })}
+              <span className="dpMonthLabel dpHeadSubDate">{activeDateShort}</span>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="iconBtn sm"
+                aria-label="上个月"
+                title="上个月"
+                onClick={() => stepMonth(-1)}
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <span className="dpMonthLabel">
+                {cursor.y} 年 {cursor.m + 1} 月
+              </span>
+              <button
+                type="button"
+                className="iconBtn sm"
+                aria-label="下个月"
+                title="下个月"
+                onClick={() => stepMonth(1)}
+              >
+                <ChevronRight size={14} />
+              </button>
+            </>
+          )}
         </div>
 
-        {withTime ? (
+        <div className="dpStage" data-mode={panelMode}>
+          {panelMode === 'date' ? (
+            <div className="dpDatePane">
+              <div className="dpWeekdays" aria-hidden="true">
+                {WEEKDAYS.map((w) => (
+                  <span key={w} className="dpWeekday">
+                    {w}
+                  </span>
+                ))}
+              </div>
+
+              <div className="dpGrid" role="grid" aria-label={`${cursor.y} 年 ${cursor.m + 1} 月`}>
+                {cells.map((cell) => {
+                  const outside = cell.getMonth() !== cursor.m;
+                  const isToday = sameLocalDay(cell, today);
+                  const isSelected = Boolean(selectedDate && sameLocalDay(cell, selectedDate));
+                  return (
+                    <button
+                      key={cell.getTime()}
+                      type="button"
+                      className="dpCell"
+                      data-outside={outside || undefined}
+                      data-today={isToday || undefined}
+                      aria-selected={isSelected}
+                      aria-label={`${cell.getFullYear()}年${cell.getMonth() + 1}月${cell.getDate()}日`}
+                      onClick={() => {
+                        emitDate(cell.getFullYear(), cell.getMonth(), cell.getDate());
+                        if (!showTimeInputs) close(true);
+                      }}
+                    >
+                      {cell.getDate()}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="dpTimePane">
+              <div className="dpQuickRow" role="group" aria-label="快捷时刻">
+                {QUICK_TIME_PRESETS.map((preset) => {
+                  const active = curHour === preset.h && curMin === preset.m;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className="dpQuickChip"
+                      aria-pressed={active}
+                      onClick={() => emitTimeOnly(preset.h, preset.m)}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  className="dpQuickChip is-now"
+                  onClick={() => {
+                    const now = new Date();
+                    emitTimeOnly(now.getHours(), now.getMinutes());
+                  }}
+                >
+                  此刻
+                </button>
+              </div>
+              <div className="tpHead">
+                <span>时</span>
+                <span>分</span>
+              </div>
+              <div className="tpCols dpInlineTpCols">
+                <div className="tpCol" role="listbox" aria-label="小时">
+                  {HOURS.map((hour) => (
+                    <button
+                      key={hour}
+                      ref={(el) => {
+                        hourCellRefs.current[hour] = el;
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={hour === curHour}
+                      className="tpCell"
+                      onClick={() => emitTimeOnly(hour, curMin)}
+                    >
+                      {pad2(hour)}
+                    </button>
+                  ))}
+                </div>
+                <div className="tpCol" role="listbox" aria-label="分钟">
+                  {MINUTES.map((min) => (
+                    <button
+                      key={min}
+                      ref={(el) => {
+                        minCellRefs.current[min] = el;
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={min === curMin}
+                      className="tpCell"
+                      onClick={() => emitTimeOnly(curHour, min)}
+                    >
+                      {pad2(min)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {withTime || optionalTime ? (
           <div className="dpTimeRow">
-            <span className="dpTimeLabel">
-              <Clock size={12} aria-hidden="true" />
-              时间
-            </span>
-            <div className="dpTimeControls">
-              <TimeSpinner
-                ariaLabel="小时"
-                value={curHour}
-                max={23}
-                onChange={(h) => {
-                  const base = selectedDate ?? new Date();
-                  emitDate(base.getFullYear(), base.getMonth(), base.getDate(), h, curMin);
-                }}
-              />
-              <span className="dpTimeColon" aria-hidden="true">
-                :
+            {optionalTime ? (
+              <label className="dpSwitchLabel">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="dpMiniSwitchInput"
+                  checked={hasTime}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    const base = selectedDate ?? new Date();
+                    emitDate(
+                      base.getFullYear(),
+                      base.getMonth(),
+                      base.getDate(),
+                      checked ? fallbackHM.h : 0,
+                      checked ? fallbackHM.m : 0,
+                      checked,
+                    );
+                    if (!checked) setPanelMode('date');
+                  }}
+                />
+                <span className="dpMiniSwitchTrack" aria-hidden="true" />
+                <span>具体时间</span>
+              </label>
+            ) : (
+              <span className="dpTimeLabel">
+                <Clock size={12} aria-hidden="true" />
+                时间
               </span>
-              <TimeSpinner
-                ariaLabel="分钟"
-                value={curMin}
-                max={59}
-                onChange={(m) => {
-                  const base = selectedDate ?? new Date();
-                  emitDate(base.getFullYear(), base.getMonth(), base.getDate(), curHour, m);
-                }}
-              />
+            )}
+            <div className="dpTimeRightSlot">
+              {showTimeInputs ? (
+                <div className="dpTimeCapsule" data-expanded={panelMode === 'time' || undefined}>
+                  <CyclicTimeSegment
+                    buttonRef={hourSegRef}
+                    ariaLabel="小时（支持滚轮、上下键循环和键入数字）"
+                    value={curHour}
+                    max={23}
+                    onChange={(h) => emitTimeOnly(h, curMin)}
+                    onAdvance={() => minSegRef.current?.focus()}
+                  />
+                  <span className="dpTimeColon" aria-hidden="true">
+                    :
+                  </span>
+                  <CyclicTimeSegment
+                    buttonRef={minSegRef}
+                    ariaLabel="分钟（支持滚轮、上下键循环和键入数字）"
+                    value={curMin}
+                    max={59}
+                    onChange={(m) => emitTimeOnly(curHour, m)}
+                    onRetreat={() => hourSegRef.current?.focus()}
+                  />
+                  <span className="dpCapsuleSep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="dpCapsuleListBtn"
+                    aria-pressed={panelMode === 'time'}
+                    aria-label={panelMode === 'time' ? '返回日历' : '展开时分列表'}
+                    title={panelMode === 'time' ? '返回日历' : '切换时分列表与快捷时刻'}
+                    onClick={() => setPanelMode((m) => (m === 'time' ? 'date' : 'time'))}
+                  >
+                    {panelMode === 'time' ? (
+                      <CalendarDays size={12} aria-hidden="true" />
+                    ) : (
+                      <ListFilter size={12} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <span className="dpTimeDefaultHint">默认 {defaultTime} 提醒</span>
+              )}
             </div>
           </div>
         ) : null}
@@ -269,7 +470,7 @@ export function DatePicker({
               className="dpFootBtn"
               disabled={!selectedDate}
               onClick={() => {
-                onChange(null);
+                onChange(null, false);
                 close(true);
               }}
             >
@@ -285,13 +486,20 @@ export function DatePicker({
               onClick={() => {
                 const now = new Date();
                 setCursor({ y: now.getFullYear(), m: now.getMonth() });
-                emitDate(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes());
-                if (!withTime) close(true);
+                emitDate(
+                  now.getFullYear(),
+                  now.getMonth(),
+                  now.getDate(),
+                  showTimeInputs ? now.getHours() : fallbackHM.h,
+                  showTimeInputs ? now.getMinutes() : fallbackHM.m,
+                  showTimeInputs,
+                );
+                if (!showTimeInputs) close(true);
               }}
             >
               今天
             </button>
-            {withTime ? (
+            {showTimeInputs ? (
               <button type="button" className="dpFootBtn is-primary" onClick={() => close(true)}>
                 确定
               </button>
@@ -303,32 +511,132 @@ export function DatePicker({
   );
 }
 
-function TimeSpinner({
+function CyclicTimeSegment({
+  buttonRef,
   value,
   max,
   ariaLabel,
   onChange,
+  onAdvance,
+  onRetreat,
 }: {
+  buttonRef: React.RefObject<HTMLButtonElement>;
   value: number;
   max: number;
   ariaLabel: string;
   onChange: (next: number) => void;
+  onAdvance?: () => void;
+  onRetreat?: () => void;
 }) {
+  const pendingDigitRef = useRef<number | null>(null);
+  const clearDigitTimerRef = useRef<number | null>(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const clearPendingDigit = () => {
+    pendingDigitRef.current = null;
+    if (clearDigitTimerRef.current !== null) {
+      window.clearTimeout(clearDigitTimerRef.current);
+      clearDigitTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    const el = buttonRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clearPendingDigit();
+      const delta = e.deltaY < 0 ? 1 : -1;
+      onChangeRef.current(wrapCycle(valueRef.current, delta, max));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      clearPendingDigit();
+    };
+  }, [buttonRef, max]);
+
   return (
-    <input
-      type="number"
-      className="dpTimeInput"
+    <button
+      ref={buttonRef}
+      type="button"
+      role="spinbutton"
+      className="dpTimeSeg"
       aria-label={ariaLabel}
-      min={0}
-      max={max}
-      value={pad2(value)}
-      onChange={(e) => {
-        const raw = Number.parseInt(e.target.value, 10);
-        if (!Number.isNaN(raw)) {
-          onChange(Math.min(max, Math.max(0, raw)));
+      aria-valuemin={0}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      aria-valuetext={pad2(value)}
+      title="滚轮 / ↑↓ 循环调节，或直接键入数字"
+      onBlur={clearPendingDigit}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          clearPendingDigit();
+          onChange(wrapCycle(value, 1, max));
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          clearPendingDigit();
+          onChange(wrapCycle(value, -1, max));
+          return;
+        }
+        if (e.key === 'ArrowRight' || e.key === ':') {
+          if (onAdvance) {
+            e.preventDefault();
+            clearPendingDigit();
+            onAdvance();
+          }
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          if (onRetreat) {
+            e.preventDefault();
+            clearPendingDigit();
+            onRetreat();
+          }
+          return;
+        }
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          clearPendingDigit();
+          onChange(0);
+          return;
+        }
+        if (/^[0-9]$/u.test(e.key)) {
+          e.preventDefault();
+          const digit = Number(e.key);
+          const first = pendingDigitRef.current;
+          if (first !== null) {
+            clearPendingDigit();
+            const combined = first * 10 + digit;
+            onChange(combined <= max ? combined : digit);
+            onAdvance?.();
+            return;
+          }
+          onChange(digit);
+          if (digit * 10 > max) {
+            clearPendingDigit();
+            onAdvance?.();
+          } else {
+            pendingDigitRef.current = digit;
+            if (clearDigitTimerRef.current !== null) window.clearTimeout(clearDigitTimerRef.current);
+            clearDigitTimerRef.current = window.setTimeout(() => {
+              pendingDigitRef.current = null;
+              clearDigitTimerRef.current = null;
+            }, 900);
+          }
         }
       }}
-    />
+    >
+      {pad2(value)}
+    </button>
   );
 }
 

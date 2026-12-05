@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   APP_MIME_TYPE,
   APP_RESOURCE_URI,
+  DUE_REMINDER_SNOOZE_MS,
   MODEL_FALLBACK_OPTIONS,
   NOTE_COLORS,
   PLUGIN_DISPLAY_NAME,
@@ -13,6 +14,7 @@ import {
   TASK_STATUSES,
   isTaskStatus,
 } from '../shared/constants';
+import { normalizeDueReminderConfig } from '../shared/due-reminder';
 import {
   buildProjectFilterOptions,
   matchesProjectFilter,
@@ -23,9 +25,11 @@ import type {
   BootstrapPayload,
   DshDetectResult,
   DshImportResult,
+  DueReminderStateMap,
   NoteCreateInput,
   NoteLane,
   NoteRecord,
+  NotesDueReminderConfig,
   NotesPublicSettings,
   NotesSettings,
   NoteUpdateInput,
@@ -38,6 +42,8 @@ import type {
   WebdavSnapshotItem,
   WebdavStatus,
 } from '../shared/types';
+import { sendDesktopNotification, type DesktopNotifier } from './desktop-notify';
+import type { DueReminderStore, UiPresenceTracker } from './due-reminder-store';
 import type { LsClient } from './ls-client';
 import type { ProjectResolver } from './project-resolver';
 import type { TaskDispatcher } from './task-dispatch';
@@ -85,7 +91,10 @@ export interface NoteStoreLike {
   resetTaskToTodo(id: string): Promise<NoteRecord | undefined>;
   getSettings(): Promise<NotesSettings> | NotesSettings;
   updateSettings(
-    patch: Partial<NotesSettings> & { webdav?: Partial<NotesSettings['webdav']> },
+    patch: Partial<NotesSettings> & {
+      webdav?: Partial<NotesSettings['webdav']>;
+      dueReminder?: Partial<NotesDueReminderConfig>;
+    },
   ): Promise<NotesSettings>;
 }
 
@@ -132,6 +141,10 @@ export interface McpToolsDeps {
   getSchedulerStatus: () => SchedulerRuntimeStatus;
   updateCheckStore?: UpdateCheckStore;
   pluginUpdater?: PluginUpdater;
+  dueReminderStore?: DueReminderStore;
+  desktopNotifier?: DesktopNotifier;
+  uiPresence?: UiPresenceTracker;
+  onDueReminderChanged?: () => void;
 }
 
 export function sanitizePublicSettings(settings: NotesSettings): NotesPublicSettings {
@@ -148,6 +161,7 @@ export function sanitizePublicSettings(settings: NotesSettings): NotesPublicSett
       intervalMin: Number(w.intervalMin ?? 30),
       keep: Number(w.keep ?? 10),
     },
+    dueReminder: normalizeDueReminderConfig(settings.dueReminder),
     dshImportedAt: settings.dshImportedAt ?? null,
     autoCheckUpdates: settings.autoCheckUpdates !== false,
     autoInstallUpdates: Boolean(settings.autoInstallUpdates),
@@ -215,6 +229,10 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
     getSchedulerStatus,
     updateCheckStore,
     pluginUpdater,
+    dueReminderStore,
+    desktopNotifier = sendDesktopNotification,
+    uiPresence,
+    onDueReminderChanged,
   } = deps;
 
   const manifest = readPluginManifestInfo(pluginRoot);
@@ -255,6 +273,10 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
   ): Promise<Record<string, unknown>> {
     switch (action) {
       case 'bootstrap': {
+        uiPresence?.record({
+          visible: typeof payload.uiVisible === 'boolean' ? payload.uiVisible : true,
+          clientId: typeof payload.clientId === 'string' ? payload.clientId : undefined,
+        });
         const [projects, models, dshStatus, settings, webdavStatus, updateNotice] = await Promise.all([
           projectResolver.listProjects().catch(() => []),
           listModelsSafe(),
@@ -282,18 +304,30 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           schedulerStatus: getSchedulerStatus(),
           updateNotice,
           updateInstall: getInstallStatus(),
+          dueReminders: dueReminderStore ? dueReminderStore.snapshot() : {},
+          dueReminderRevision: dueReminderStore ? dueReminderStore.getRevision() : 0,
         };
         return body as unknown as Record<string, unknown>;
       }
 
       case 'poll': {
+        if (typeof payload.uiVisible === 'boolean') {
+          uiPresence?.record({
+            visible: payload.uiVisible,
+            clientId: typeof payload.clientId === 'string' ? payload.clientId : undefined,
+          });
+        }
         const since = Number(payload.sinceRevision ?? 0);
         const current = noteStore.getRevision();
+        const dueReminders: DueReminderStateMap = dueReminderStore ? dueReminderStore.snapshot() : {};
+        const dueReminderRevision = dueReminderStore ? dueReminderStore.getRevision() : 0;
         if (since === current) {
           const out: PollPayload = {
             changed: false,
             revision: current,
             schedulerStatus: getSchedulerStatus(),
+            dueReminders,
+            dueReminderRevision,
           };
           return out as unknown as Record<string, unknown>;
         }
@@ -308,6 +342,8 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           settings: sanitizePublicSettings(settings),
           webdavStatus,
           schedulerStatus: getSchedulerStatus(),
+          dueReminders,
+          dueReminderRevision,
         };
         return out as unknown as Record<string, unknown>;
       }
@@ -320,6 +356,7 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           ...raw,
           origin: raw.origin ?? 'user',
         });
+        if (note.dueAt !== undefined) onDueReminderChanged?.();
         return { note, revision: noteStore.getRevision() };
       }
 
@@ -331,6 +368,9 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
         ) as NoteUpdateInput;
         const note = await noteStore.update(id, patch);
         if (!note) throw new Error(`便签 ${id} 不存在`);
+        if (patch.dueAt !== undefined || patch.dueHasTime !== undefined || patch.archived !== undefined || patch.lane !== undefined) {
+          onDueReminderChanged?.();
+        }
         return { note, revision: noteStore.getRevision() };
       }
 
@@ -347,6 +387,7 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
         if (!id || !isTaskStatus(status)) throw new Error('无效的泳道移动参数');
         const note = await noteStore.moveLane(id, status);
         if (!note) throw new Error(`便签 ${id} 不存在`);
+        if (note.dueAt !== undefined) onDueReminderChanged?.();
         return { note, revision: noteStore.getRevision() };
       }
 
@@ -448,8 +489,14 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           ...(typeof patch.autoInstallUpdates === 'boolean'
             ? { autoInstallUpdates: patch.autoInstallUpdates }
             : {}),
+          ...(patch.dueReminder && typeof patch.dueReminder === 'object'
+            ? { dueReminder: patch.dueReminder }
+            : {}),
           ...(webdavPatch ? { webdav: webdavPatch } : {}),
         });
+        if (patch.dueReminder && typeof patch.dueReminder === 'object') {
+          onDueReminderChanged?.();
+        }
         return {
           settings: sanitizePublicSettings(updated),
           webdavStatus: await Promise.resolve(webdavSync.getStatus()),
@@ -496,6 +543,7 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
         if (!res.ok) {
           throw new Error(res.reason || res.error || '恢复失败');
         }
+        onDueReminderChanged?.();
         return {
           ...res,
           revision: noteStore.getRevision(),
@@ -509,6 +557,7 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
 
       case 'dsh_import': {
         const res = await dshImporter.importAll();
+        onDueReminderChanged?.();
         return {
           ...res,
           revision: noteStore.getRevision(),
@@ -565,6 +614,56 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           install: getInstallStatus(),
           notice: await getNoticeSnapshot(),
         };
+      }
+
+      case 'due_reminder_dismiss': {
+        const ids = Array.isArray(payload.noteIds)
+          ? payload.noteIds.map((id: unknown) => String(id || '').trim()).filter(Boolean)
+          : [];
+        const targetNotes = ids
+          .map((id: string) => noteStore.get(id))
+          .filter((n: NoteRecord | undefined): n is NoteRecord => Boolean(n));
+        const dueReminders = dueReminderStore
+          ? await dueReminderStore.dismissNotes(targetNotes)
+          : {};
+        return {
+          ok: true,
+          dueReminders,
+          dueReminderRevision: dueReminderStore ? dueReminderStore.getRevision() : 0,
+        };
+      }
+
+      case 'due_reminder_snooze': {
+        const ids = Array.isArray(payload.noteIds)
+          ? payload.noteIds.map((id: unknown) => String(id || '').trim()).filter(Boolean)
+          : [];
+        const durationMs =
+          typeof payload.durationMs === 'number' && Number.isFinite(payload.durationMs)
+            ? payload.durationMs
+            : DUE_REMINDER_SNOOZE_MS;
+        const targetNotes = ids
+          .map((id: string) => noteStore.get(id))
+          .filter((n: NoteRecord | undefined): n is NoteRecord => Boolean(n));
+        const dueReminders = dueReminderStore
+          ? await dueReminderStore.snoozeNotes(targetNotes, Date.now(), durationMs)
+          : {};
+        onDueReminderChanged?.();
+        return {
+          ok: true,
+          dueReminders,
+          dueReminderRevision: dueReminderStore ? dueReminderStore.getRevision() : 0,
+        };
+      }
+
+      case 'due_reminder_test': {
+        const res = await desktopNotifier({
+          title: `${PLUGIN_DISPLAY_NAME} · 测试通知`,
+          body: '系统原生桌面到期提醒已就绪。',
+        });
+        if (!res.ok) {
+          throw new Error(res.error || '发送系统桌面通知失败');
+        }
+        return { ok: true };
       }
 
       default:
@@ -663,6 +762,8 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
     async (args) => {
       const notes = noteStore.list();
       const active = notes.filter((n) => !n.archived);
+      const wallNoteCount = active.filter((n) => !n.lane).length;
+      const taskCount = active.filter((n) => Boolean(n.lane)).length;
       const openTasks = active.filter(
         (n) => n.lane?.status === 'todo' || n.lane?.status === 'running',
       ).length;
@@ -673,11 +774,13 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
         ...(args?.search ? { search: args.search } : {}),
         ...(args?.workspace ? { workspace: args.workspace } : {}),
       };
-      const summaryText = `已打开「${PLUGIN_DISPLAY_NAME}」面板：共 ${active.length} 条活跃便签，其中 ${openTasks} 条待办/进行中任务。`;
+      const summaryText = `已打开「${PLUGIN_DISPLAY_NAME}」面板：纸卡墙 ${wallNoteCount} 条便签，看板 ${taskCount} 条任务（其中 ${openTasks} 条待办/进行中）。`;
       return jsonToolSuccess(summaryText, {
         ok: true,
         revision: noteStore.getRevision(),
         activeCount: active.length,
+        wallNoteCount,
+        taskCount,
         openTaskCount: openTasks,
         launch,
       });
@@ -690,17 +793,26 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
     {
       title: '列出全部便签',
       description:
-        'List sticky notes (id, title, color, workspace, pinned/archived flags), optionally filtered by workspace/project. Use notes_get to read the full text of one note.',
+        'List sticky notes (id, title, color, workspace, pinned/archived flags), optionally filtered by workspace/project and kind ("note" = Paper Wall plain notes, "task" = Kanban tasks, "all" = both). Use notes_get to read the full text of one note.',
       inputSchema: {
         workspace: z
           .string()
           .optional()
           .describe('Optional workspace path or project name to filter notes (pass "__none__" for notes without a workspace)'),
+        kind: z
+          .enum(['all', 'note', 'task'])
+          .optional()
+          .describe('Optional domain filter: "note" = Paper Wall notes only, "task" = Kanban tasks only, "all" = both (default)'),
       },
       _meta: { ui: { visibility: ['model', 'app'] } },
     },
     async (args) => {
       let notes = noteStore.list();
+      if (args?.kind === 'note') {
+        notes = notes.filter((n) => !n.lane);
+      } else if (args?.kind === 'task') {
+        notes = notes.filter((n) => Boolean(n.lane));
+      }
       if (args?.workspace?.trim()) {
         const projects = await projectResolver.listProjects().catch(() => []);
         const { options } = buildProjectFilterOptions(projects, notes);
@@ -752,7 +864,8 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
           .enum(TASK_STATUSES)
           .optional()
           .describe('Optional Kanban status to create this note as a task note'),
-        dueAt: z.number().optional().describe('Optional due date (local midnight epoch ms)'),
+        dueAt: z.number().optional().describe('Optional due date/time (epoch ms)'),
+        dueHasTime: z.boolean().optional().describe('Whether dueAt includes an explicit HH:MM time'),
         workspace: z.string().optional().describe('Optional workspace path for task notes'),
       },
       _meta: { ui: { visibility: ['model', 'app'] } },
@@ -783,10 +896,12 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
         color: args.color,
         ...(lane ? { lane } : { laneStatus: args.laneStatus }),
         dueAt: args.dueAt,
+        dueHasTime: args.dueHasTime,
         workspace,
         projectId,
         origin: 'agent',
       });
+      if (note.dueAt !== undefined) deps.onDueReminderChanged?.();
       return jsonToolSuccess(renderNoteText(note), { ...note });
     },
   );
@@ -804,11 +919,12 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
         color: z.enum(NOTE_COLORS).optional(),
         pinned: z.boolean().optional(),
         archived: z.boolean().optional(),
-        dueAt: z.number().optional().describe('Local midnight epoch ms; pass 0 to clear'),
+        dueAt: z.number().optional().describe('Due date/time epoch ms; pass 0 to clear'),
+        dueHasTime: z.boolean().optional().describe('Whether dueAt includes an explicit HH:MM time'),
       },
       _meta: { ui: { visibility: ['model', 'app'] } },
     },
-    async ({ note_id, title, text, color, pinned, archived, dueAt }) => {
+    async ({ note_id, title, text, color, pinned, archived, dueAt, dueHasTime }) => {
       const existing = noteStore.get(note_id);
       if (!existing) return jsonToolError(`note ${note_id} not found`);
       const patch: NoteUpdateInput = {};
@@ -818,9 +934,13 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
       if (pinned !== undefined) patch.pinned = pinned;
       if (archived !== undefined) patch.archived = archived;
       if (dueAt !== undefined) patch.dueAt = dueAt === 0 ? null : dueAt;
+      if (dueHasTime !== undefined) patch.dueHasTime = dueHasTime;
 
       const updated = await noteStore.update(note_id, patch);
       if (!updated) return jsonToolError(`note ${note_id} not found`);
+      if (dueAt !== undefined || dueHasTime !== undefined || archived !== undefined) {
+        deps.onDueReminderChanged?.();
+      }
       return jsonToolSuccess(renderNoteText(updated), { ...updated });
     },
   );

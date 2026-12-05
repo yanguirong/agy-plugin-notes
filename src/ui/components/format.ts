@@ -12,24 +12,39 @@ export function diffDays(ts: number, now: number): number {
   return Math.round((startOfDay(ts) - startOfDay(now)) / DAY_MS);
 }
 
-export function fmtDueChip(dueAt: number, now: number): string {
+export function fmtDueChip(dueAt: number, now: number, hasTime = false): string {
   const d = diffDays(dueAt, now);
+  const timeSuffix = hasTime ? ` ${fmtTime(dueAt)}` : '';
   if (d < 0) return `逾期 ${-d} 天`;
-  if (d === 0) return '今天';
-  if (d === 1) return '明天';
-  if (d <= 7) return `${d} 天后`;
+  if (d === 0) return `今天${timeSuffix}`;
+  if (d === 1) return `明天${timeSuffix}`;
+  if (d <= 7) return `${d} 天后${timeSuffix}`;
   const date = new Date(dueAt);
   const md = `${date.getMonth() + 1}-${date.getDate()}`;
-  return date.getFullYear() === new Date(now).getFullYear() ? md : `${date.getFullYear()}-${md}`;
+  const datePart = date.getFullYear() === new Date(now).getFullYear() ? md : `${date.getFullYear()}-${md}`;
+  return `${datePart}${timeSuffix}`;
 }
 
 export type DueTone = 'overdue' | 'soon' | 'normal';
 
-export function dueTone(dueAt: number, now: number): DueTone {
+export function dueTone(dueAt: number, now: number, hasTime = false): DueTone {
+  if (hasTime && now >= dueAt) return 'overdue';
   const d = diffDays(dueAt, now);
   if (d < 0) return 'overdue';
   if (d <= 1) return 'soon';
   return 'normal';
+}
+
+export function fmtDueTitle(dueAt: number, hasTime = false): string {
+  return hasTime ? fmtFull(dueAt) : fmtDate(dueAt);
+}
+
+export function fmtSnoozeTime(snoozedUntil: number, now: number): string {
+  const d = diffDays(snoozedUntil, now);
+  if (d <= 0) return fmtTime(snoozedUntil);
+  if (d === 1) return `明天 ${fmtTime(snoozedUntil)}`;
+  const date = new Date(snoozedUntil);
+  return `${date.getMonth() + 1}-${date.getDate()} ${fmtTime(snoozedUntil)}`;
 }
 
 export function fmtDate(ts: number): string {

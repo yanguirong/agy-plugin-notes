@@ -9,12 +9,14 @@ import {
   isTaskStatus,
   normalizeNoteColor,
 } from '../shared/constants';
+import { defaultDueReminderConfig, normalizeDueReminderConfig } from '../shared/due-reminder';
 import type {
   NoteCreateInput,
   NoteLane,
   NoteOrigin,
   NoteRecord,
   NoteSchedule,
+  NotesDueReminderConfig,
   NotesPublicSettings,
   NotesSettings,
   NotesWebdavConfig,
@@ -67,6 +69,7 @@ function defaultSettings(): NotesSettings {
     defaultTitle: DEFAULT_NOTE_TITLE,
     defaultModel: '',
     webdav: defaultWebdavConfig(),
+    dueReminder: defaultDueReminderConfig(),
     dshImportedAt: null,
     autoCheckUpdates: true,
     autoInstallUpdates: false,
@@ -103,6 +106,9 @@ function sanitizeNote(raw: any): NoteRecord | null {
     origin,
     ...(lane ? { lane } : {}),
     ...(typeof raw.dueAt === 'number' && Number.isFinite(raw.dueAt) ? { dueAt: raw.dueAt } : {}),
+    ...(typeof raw.dueAt === 'number' && Number.isFinite(raw.dueAt) && raw.dueHasTime === true
+      ? { dueHasTime: true }
+      : {}),
     ...(lane && raw.schedule && typeof raw.schedule === 'object' ? { schedule: raw.schedule } : {}),
     ...(typeof raw.workspace === 'string' && raw.workspace.trim() ? { workspace: raw.workspace.trim() } : {}),
     ...(typeof raw.projectId === 'string' && raw.projectId.trim() ? { projectId: raw.projectId.trim() } : {}),
@@ -133,6 +139,7 @@ function sanitizeSettings(raw: any): NotesSettings {
     dshImportedAt: typeof raw.dshImportedAt === 'number' ? raw.dshImportedAt : null,
     autoCheckUpdates: raw.autoCheckUpdates !== undefined ? Boolean(raw.autoCheckUpdates) : base.autoCheckUpdates,
     autoInstallUpdates: raw.autoInstallUpdates !== undefined ? Boolean(raw.autoInstallUpdates) : base.autoInstallUpdates,
+    dueReminder: normalizeDueReminderConfig(raw.dueReminder),
     webdav: {
       enabled: Boolean(w.enabled),
       url: typeof w.url === 'string' ? w.url.trim() : '',
@@ -158,6 +165,7 @@ export function toPublicSettings(settings: NotesSettings): NotesPublicSettings {
     dshImportedAt: settings.dshImportedAt ?? null,
     autoCheckUpdates: settings.autoCheckUpdates !== false,
     autoInstallUpdates: Boolean(settings.autoInstallUpdates),
+    dueReminder: normalizeDueReminderConfig(settings.dueReminder),
     webdav: {
       enabled: settings.webdav.enabled,
       url: settings.webdav.url,
@@ -177,6 +185,7 @@ export interface NoteStoreSettingsPatch {
   autoCheckUpdates?: boolean;
   autoInstallUpdates?: boolean;
   webdav?: Partial<NotesWebdavConfig> & { clearPassword?: boolean };
+  dueReminder?: Partial<NotesDueReminderConfig>;
 }
 
 export interface NoteStore {
@@ -394,6 +403,9 @@ export function createNoteStore(deps: { dataDir: string; assetStore?: AssetStore
         origin: input.origin === 'agent' ? 'agent' : 'user',
         ...(lane ? { lane } : {}),
         ...(typeof input.dueAt === 'number' && Number.isFinite(input.dueAt) ? { dueAt: input.dueAt } : {}),
+        ...(typeof input.dueAt === 'number' && Number.isFinite(input.dueAt) && input.dueHasTime === true
+          ? { dueHasTime: true }
+          : {}),
         ...(schedule ? { schedule } : {}),
         ...(workspace ? { workspace } : {}),
         ...(projectId ? { projectId } : {}),
@@ -496,6 +508,15 @@ export function createNoteStore(deps: { dataDir: string; assetStore?: AssetStore
             ? undefined
             : patch.dueAt;
 
+      const dueHasTime =
+        dueAt === undefined
+          ? undefined
+          : patch.dueHasTime === undefined
+            ? current.dueHasTime
+            : patch.dueHasTime === true
+              ? true
+              : undefined;
+
       let schedule = current.schedule;
       if (patch.schedule === null) {
         schedule = undefined;
@@ -522,6 +543,7 @@ export function createNoteStore(deps: { dataDir: string; assetStore?: AssetStore
         origin: current.origin,
         ...(nextLane ? { lane: nextLane } : {}),
         ...(dueAt !== undefined ? { dueAt } : {}),
+        ...(dueHasTime === true ? { dueHasTime: true } : {}),
         ...(schedule ? { schedule } : {}),
         ...(workspace !== undefined ? { workspace } : {}),
         ...(projectId !== undefined ? { projectId } : {}),
@@ -852,6 +874,13 @@ export function createNoteStore(deps: { dataDir: string; assetStore?: AssetStore
           ? Boolean(patch.autoInstallUpdates)
           : settings.autoInstallUpdates;
 
+      const nextDueReminder = patch.dueReminder
+        ? normalizeDueReminderConfig({
+            ...settings.dueReminder,
+            ...patch.dueReminder,
+          })
+        : normalizeDueReminderConfig(settings.dueReminder);
+
       settings = {
         defaultTitle: nextDefaultTitle,
         defaultModel: nextDefaultModel,
@@ -859,6 +888,7 @@ export function createNoteStore(deps: { dataDir: string; assetStore?: AssetStore
         autoCheckUpdates: nextAutoCheckUpdates,
         autoInstallUpdates: nextAutoCheckUpdates ? nextAutoInstallUpdates : false,
         webdav: nextWebdav,
+        dueReminder: nextDueReminder,
       };
       await persistSettings();
       return settings;

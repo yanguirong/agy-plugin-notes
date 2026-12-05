@@ -18,10 +18,10 @@ Use the `agy-plugin-notes_notes` MCP server tools to view, create, organize, and
 
 ## Managing Notes & Tasks
 
-1. **Inspect existing notes**: Call `notes_list` (optionally passing `{ workspace }` to filter by project/workspace) for compact summaries, then `notes_get({ note_id })` for the full Markdown body, attachments, and latest run summary.
+1. **Inspect existing notes**: Call `notes_list` (optionally passing `{ workspace, kind }` where `kind` is `"note"` for Paper Wall plain notes/prompts, `"task"` for Kanban tasks, or `"all"`) for compact summaries, then `notes_get({ note_id })` for the full Markdown body, attachments, and latest run summary.
 2. **Create a note or task**: Call `notes_create({ title, text, color, laneStatus, dueAt, workspace })`.
-   - Omit `laneStatus` for a plain sticky note on the Paper Wall (`纸卡墙`).
-   - Pass `laneStatus` (`"backlog" | "todo" | "running" | "done" | "failed"`) to create a Kanban task note (`看板`).
+   - Omit `laneStatus` for a plain sticky note / prompt on the Paper Wall (`纸卡墙`, kept separate from Kanban tasks).
+   - Pass `laneStatus` (`"backlog" | "todo" | "running" | "done" | "failed"`) to create a Kanban task note (`看板`, shown only in Kanban and Calendar).
 3. **Update / pin / archive**: Call `notes_update` or `notes_set_pinned`. Never rewrite a user-written note's body, title, or color unless the user asked for it.
 4. **Delete**: Call `notes_delete` only when explicitly asked.
 5. **Dispatch a task note**: Call `notes_task_dispatch({ note_id })` to start a background conversation in the note's bound workspace project and link the user with `[查看执行会话](conversation://<id>)`.

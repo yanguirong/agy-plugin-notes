@@ -76,6 +76,7 @@ export interface NoteRecord {
   origin: NoteOrigin;
   lane?: NoteLane;
   dueAt?: number;
+  dueHasTime?: boolean;
   schedule?: NoteSchedule;
   workspace?: string;
   projectId?: string;
@@ -102,6 +103,7 @@ export interface NoteCreateInput {
   lane?: NoteLane;
   laneStatus?: TaskStatus;
   dueAt?: number;
+  dueHasTime?: boolean;
   schedule?: NoteSchedule;
   workspace?: string;
   projectId?: string;
@@ -115,6 +117,7 @@ export interface NoteUpdateInput {
   color?: NoteColor;
   lane?: (Partial<NoteLane> & { clear?: boolean }) | null;
   dueAt?: number | null;
+  dueHasTime?: boolean | null;
   schedule?: NoteSchedule | null;
   workspace?: string | null;
   projectId?: string | null;
@@ -226,10 +229,27 @@ export interface UpdateInstallState {
   restartRequired?: boolean;
 }
 
+export interface NotesDueReminderConfig {
+  inAppEnabled: boolean;
+  desktopEnabled: boolean;
+  defaultTime: string;
+}
+
+export interface NoteDueReminderRecord {
+  dueKey: string;
+  lastDesktopDay?: string;
+  lastDesktopAt?: number;
+  dismissedDay?: string;
+  snoozedUntil?: number;
+}
+
+export type DueReminderStateMap = Record<string, NoteDueReminderRecord>;
+
 export interface NotesSettings {
   defaultTitle: string;
   defaultModel: string;
   webdav: NotesWebdavConfig;
+  dueReminder: NotesDueReminderConfig;
   dshImportedAt?: number | null;
   autoCheckUpdates: boolean;
   autoInstallUpdates: boolean;
@@ -239,6 +259,7 @@ export interface NotesPublicSettings {
   defaultTitle: string;
   defaultModel: string;
   webdav: NotesWebdavPublicConfig;
+  dueReminder: NotesDueReminderConfig;
   dshImportedAt?: number | null;
   autoCheckUpdates: boolean;
   autoInstallUpdates: boolean;
@@ -276,6 +297,8 @@ export interface BootstrapPayload {
   schedulerStatus: SchedulerRuntimeStatus;
   updateNotice: UpdateNotice;
   updateInstall: UpdateInstallState;
+  dueReminders: DueReminderStateMap;
+  dueReminderRevision?: number;
 }
 
 export interface PollPayload {
@@ -285,6 +308,8 @@ export interface PollPayload {
   settings?: NotesPublicSettings;
   webdavStatus?: WebdavStatus;
   schedulerStatus?: SchedulerRuntimeStatus;
+  dueReminders?: DueReminderStateMap;
+  dueReminderRevision?: number;
 }
 
 export type NotesAppRpcAction =
@@ -312,4 +337,7 @@ export type NotesAppRpcAction =
   | 'update_check'
   | 'update_dismiss'
   | 'update_install'
-  | 'update_status';
+  | 'update_status'
+  | 'due_reminder_dismiss'
+  | 'due_reminder_snooze'
+  | 'due_reminder_test';

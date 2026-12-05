@@ -88,6 +88,8 @@ export interface TaskSheetProps {
   workspace: string;
   workspaceError: boolean;
   dueAt: number | null;
+  dueHasTime: boolean;
+  defaultReminderTime?: string;
   modelValue: string;
   defaultModel?: string;
   schedule: NoteSchedule | undefined;
@@ -98,7 +100,7 @@ export interface TaskSheetProps {
   savedNoteId?: string;
   onStatusChange: (status: TaskStatus) => void;
   onWorkspaceChange: (workspace: string) => void;
-  onDueAtChange: (dueAt: number | null) => void;
+  onDueAtChange: (dueAt: number | null, dueHasTime?: boolean) => void;
   onModelChange: (model: string) => void;
   onRequestEnableSchedule: (draft: NoteSchedule) => void;
   onScheduleChange: (schedule: NoteSchedule) => void;
@@ -116,6 +118,8 @@ export function TaskSheet({
   workspace,
   workspaceError,
   dueAt,
+  dueHasTime,
+  defaultReminderTime = '09:00',
   modelValue,
   defaultModel,
   schedule,
@@ -319,9 +323,12 @@ export function TaskSheet({
             ariaLabel="截止日期"
             value={dueAt}
             valueMode="start-of-day"
+            optionalTime
+            hasTime={dueHasTime}
+            defaultTime={defaultReminderTime}
             clearable
             disabled={disabled}
-            onChange={(next) => onDueAtChange(next)}
+            onChange={(next, ht) => onDueAtChange(next, Boolean(next && ht))}
           />
         </div>
 

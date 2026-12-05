@@ -61,6 +61,9 @@ export const DEFAULT_WEBDAV_PATH = 'dsh/notes/';
 export const DEFAULT_WEBDAV_INTERVAL_MIN = 30;
 export const DEFAULT_WEBDAV_KEEP = 10;
 
+export const DEFAULT_DUE_REMINDER_TIME = '09:00';
+export const DUE_REMINDER_SNOOZE_MS = 60 * 60 * 1000;
+
 export const AGY_MODEL_TIERS = ['flash_lite', 'flash', 'pro'] as const;
 export type AgyModelTier = (typeof AGY_MODEL_TIERS)[number];
 

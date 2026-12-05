@@ -1,6 +1,11 @@
 import type { NoteColor, NoteRecord, TaskStatus } from '../shared/types';
 import { PLUGIN_DISPLAY_NAME } from '../shared/constants';
 import {
+  collectDueReminderItems,
+  computeNextDueReminderWakeup,
+  isReminderStateValidForNote,
+} from '../shared/due-reminder';
+import {
   PROJECT_FILTER_ALL,
   PROJECT_FILTER_NONE,
   buildProjectFilterOptions,
@@ -27,7 +32,9 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import logoUrl from '../../assets/logo.svg';
-import { folderNameOf, matchesQuery } from './components/format';
+import { copyTextToClipboard, resolveNoteCopyText } from './components/clipboard';
+import { DueReminderBanner } from './components/DueReminderBanner';
+import { fmtSnoozeTime, folderNameOf, matchesQuery } from './components/format';
 import { prefersReducedMotion, useCountBump, useDialogFocus, useDismiss, useNow, usePresence } from './components/motion';
 import { COLOR_META } from './components/tokens';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -248,19 +255,64 @@ export default function App() {
   const now = useNow(hasRunning ? 1000 : 60_000);
   const minuteNow = Math.floor(now / 60_000) * 60_000;
 
+  // Event-driven clock for due reminders: wakes up at the exact millisecond of the next due trigger
+  // instead of waiting for the 60s quantized `minuteNow` interval.
+  const [reminderNow, setReminderNow] = useState(() => Date.now());
+  useEffect(() => {
+    const syncNow = () => setReminderNow(Date.now());
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') syncNow();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', syncNow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', syncNow);
+    };
+  }, []);
+
+  useEffect(() => {
+    setReminderNow(Date.now());
+  }, [state.notes, state.dueReminders, state.settings.dueReminder]);
+
+  useEffect(() => {
+    const cur = Date.now();
+    const nextAt = computeNextDueReminderWakeup(
+      state.notes,
+      state.dueReminders,
+      state.settings.dueReminder,
+      cur,
+      'inApp',
+    );
+    if (nextAt === null) return;
+    // Cap timer at 1h so system sleep/DST transitions re-sync cleanly; +20ms guards early firing.
+    const delay = Math.min(Math.max(0, nextAt - cur) + 20, 3_600_000);
+    const t = window.setTimeout(() => setReminderNow(Date.now()), delay);
+    return () => window.clearTimeout(t);
+  }, [state.notes, state.dueReminders, state.settings.dueReminder, reminderNow]);
+
   const projectFilterData = useMemo(
     () =>
       buildProjectFilterOptions(
         state.projects,
         state.notes,
-        view === 'kanban' ? (n) => !n.archived && Boolean(n.lane) : (n) => !n.archived,
+        view === 'wall'
+          ? (n) => !n.archived && !n.lane
+          : view === 'kanban'
+            ? (n) => !n.archived && Boolean(n.lane)
+            : (n) => !n.archived,
       ),
     [state.projects, state.notes, view],
   );
 
   const hasAnyUnbound = useMemo(
-    () => state.notes.some((n) => !n.workspace?.trim() && !n.projectId?.trim()),
-    [state.notes],
+    () =>
+      state.notes.some((n) => {
+        if (view === 'wall' && n.lane) return false;
+        if (view === 'kanban' && !n.lane) return false;
+        return !n.workspace?.trim() && !n.projectId?.trim();
+      }),
+    [state.notes, view],
   );
 
   const activeProjectOption = useMemo(
@@ -330,18 +382,56 @@ export default function App() {
   }, [state.notes, colors, projectFilter, projectFilterData.options, query]);
 
   const activeTotal = useMemo(() => state.notes.filter((n) => !n.archived).length, [state.notes]);
+  const allActiveWallCount = useMemo(
+    () => state.notes.filter((n) => !n.archived && !n.lane).length,
+    [state.notes],
+  );
+  const allWallTotalCount = useMemo(() => state.notes.filter((n) => !n.lane).length, [state.notes]);
   const allActiveTasksCount = useMemo(
     () => state.notes.filter((n) => !n.archived && Boolean(n.lane)).length,
     [state.notes],
   );
-  const activeBump = useCountBump(activeTotal);
+  const allArchivedTasksCount = useMemo(
+    () => state.notes.filter((n) => n.archived && Boolean(n.lane)).length,
+    [state.notes],
+  );
+  const headerCount =
+    view === 'wall' ? allActiveWallCount : view === 'kanban' ? allActiveTasksCount : activeTotal;
+  const headerCountTitle =
+    view === 'wall' ? '活跃便签数' : view === 'kanban' ? '活跃任务数' : '活跃条目数';
+  const activeBump = useCountBump(headerCount);
   const activeNotes = useMemo(() => filteredNotes.filter((n) => !n.archived), [filteredNotes]);
   const archivedNotes = useMemo(() => filteredNotes.filter((n) => n.archived), [filteredNotes]);
+  const wallNotes = useMemo(() => activeNotes.filter((n) => !n.lane), [activeNotes]);
+  const wallArchivedNotes = useMemo(() => archivedNotes.filter((n) => !n.lane), [archivedNotes]);
   const taskNotes = useMemo(() => activeNotes.filter((n) => Boolean(n.lane)), [activeNotes]);
-  const archivedTasksCount = useMemo(
-    () => archivedNotes.filter((n) => Boolean(n.lane)).length,
-    [archivedNotes],
+  const taskArchivedNotes = useMemo(() => archivedNotes.filter((n) => Boolean(n.lane)), [archivedNotes]);
+  const dueReminderItems = useMemo(
+    () =>
+      collectDueReminderItems(
+        state.notes,
+        state.dueReminders,
+        state.settings.dueReminder,
+        reminderNow,
+        'inApp',
+      ),
+    [state.notes, state.dueReminders, state.settings.dueReminder, reminderNow],
   );
+  const snoozedUntilById = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const n of state.notes) {
+      if (n.archived || n.lane?.status === 'done') continue;
+      const rec = state.dueReminders[n.id];
+      if (
+        isReminderStateValidForNote(rec, n) &&
+        typeof rec?.snoozedUntil === 'number' &&
+        rec.snoozedUntil > reminderNow
+      ) {
+        out[n.id] = rec.snoozedUntil;
+      }
+    }
+    return out;
+  }, [state.notes, state.dueReminders, reminderNow]);
 
   // Keep open/closing edit target synced without nulling it out during the 200ms exit fade.
   const liveEditorNote = useMemo(
@@ -388,6 +478,20 @@ export default function App() {
   const handlers: KanbanHandlers = useMemo(
     () => ({
       open: openEdit,
+      copy: async (n) => {
+        const hasBody = n.text.trim().length > 0;
+        const content = resolveNoteCopyText(n);
+        if (!content) {
+          showToast('便签暂无可复制内容', 'err');
+          return false;
+        }
+        const ok = await copyTextToClipboard(content);
+        showToast(
+          ok ? (hasBody ? '已复制正文' : '已复制标题') : '复制失败，请打开便签手动复制',
+          ok ? 'ok' : 'err',
+        );
+        return ok;
+      },
       togglePin: (n) => void api.updateNote(n.id, { pinned: !n.pinned }),
       toggleArchive: (n) => void api.updateNote(n.id, { archived: !n.archived }),
       remove: (n) => setDeleteTarget(n),
@@ -409,7 +513,8 @@ export default function App() {
           throw e;
         }
       },
-      setDue: (n, dueAt) => void api.updateNote(n.id, { dueAt }),
+      setDue: (n, dueAt, dueHasTime) =>
+        void api.updateNote(n.id, { dueAt, dueHasTime: dueAt ? Boolean(dueHasTime) : null }),
       toggleSchedule: (n) => {
         if (!n.schedule) return;
         void api.updateNote(n.id, { schedule: { ...n.schedule, enabled: !n.schedule.enabled } });
@@ -449,11 +554,19 @@ export default function App() {
 
   const handleSaveEditor = useCallback(
     async ({ id, data, close }: { id?: string; data: any; close: boolean }) => {
+      const prev = id ? state.notes.find((n) => n.id === id) : undefined;
       const saved = id ? await api.saveNote(id, data) : await api.createNote(data);
       if (close) setEditor((e) => (e.open ? { ...e, open: false } : e));
+      if (prev) {
+        if (!prev.lane && saved.lane) showToast('已移入「看板」');
+        else if (prev.lane && !saved.lane) showToast('已移回「纸卡墙」');
+      } else if (close) {
+        if (saved.lane && view === 'wall') showToast('已创建并移入「看板」');
+        else if (!saved.lane && view === 'kanban') showToast('已创建并放入「纸卡墙」');
+      }
       return saved;
     },
-    [api],
+    [api, state.notes, view, showToast],
   );
 
   const handleImportDsh = useCallback(async () => {
@@ -501,8 +614,8 @@ export default function App() {
         <div className="brand">
           <img className="brandMark" src={logoUrl} alt="" />
           <h1>{PLUGIN_DISPLAY_NAME}</h1>
-          <span className={activeBump ? 'pill is-bump' : 'pill'} title="活跃便签数">
-            {activeTotal}
+          <span className={activeBump ? 'pill is-bump' : 'pill'} title={headerCountTitle}>
+            {headerCount}
           </span>
         </div>
         <div className="spacer" />
@@ -744,9 +857,13 @@ export default function App() {
 
         <div className="spacer" />
 
-        <button type="button" className="btn primary" onClick={() => openCreate()}>
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => (view === 'kanban' ? openCreate('todo') : openCreate())}
+        >
           <Plus size={14} strokeWidth={2.4} />
-          新建便签
+          {view === 'kanban' ? '新建任务' : '新建便签'}
         </button>
       </div>
 
@@ -804,11 +921,12 @@ export default function App() {
             {visited.wall ? (
               <div ref={wallLayerRef} className="viewLayer" hidden={view !== 'wall'}>
                 <PaperWallView
-                  notes={activeNotes}
-                  archived={archivedNotes}
-                  totalCount={state.notes.length}
+                  notes={wallNotes}
+                  archived={wallArchivedNotes}
+                  totalCount={allWallTotalCount}
                   filtered={isFiltered}
                   now={minuteNow}
+                  snoozedUntilById={snoozedUntilById}
                   active={view === 'wall'}
                   handlers={handlers}
                   dsh={state.dsh}
@@ -823,14 +941,16 @@ export default function App() {
               <div ref={kanbanLayerRef} className="viewLayer" hidden={view !== 'kanban'}>
                 <KanbanView
                   notes={taskNotes}
+                  archived={taskArchivedNotes}
                   totalTaskCount={allActiveTasksCount}
+                  totalArchivedCount={allArchivedTasksCount}
                   filtered={isFiltered}
-                  archivedCount={archivedTasksCount}
                   now={now}
                   minuteNow={minuteNow}
+                  defaultReminderTime={state.settings.dueReminder.defaultTime}
+                  snoozedUntilById={snoozedUntilById}
                   active={view === 'kanban'}
                   handlers={handlers}
-                  onGoWall={() => switchView('wall')}
                   onClearFilter={clearAllFilters}
                 />
               </div>
@@ -851,6 +971,7 @@ export default function App() {
         initialDraft={editor.draft}
         defaultTitle={state.settings.defaultTitle}
         defaultModel={state.settings.defaultModel}
+        defaultReminderTime={state.settings.dueReminder.defaultTime}
         projects={state.projects}
         models={state.models}
         bridge={editorBridge}
@@ -875,22 +996,43 @@ export default function App() {
         onToast={showToast}
       />
 
-      <UpdateBanner
-        notice={state.updateNotice}
-        install={state.updateInstall}
-        autoInstallEnabled={state.settings.autoInstallUpdates}
-        settingsOpen={settingsOpen}
-        ackedVersion={ackedUpdateVersion}
-        onAckCompleted={(ver) => setAckedUpdateVersion(ver)}
-        onDismiss={(ver) => void api.dismissUpdate(ver)}
-        onOpenNotes={() => {
-          setSettingsTab('about');
-          setSettingsExpandNotes(true);
-          setSettingsOpen(true);
-        }}
-        onInstall={(ver) => void api.installUpdate(ver, { auto: false }).catch((e) => showToast(errorText(e), 'err'))}
-        onOpenRelease={(href) => void bridge.openExternal(href)}
-      />
+      <div className="floatingNoticeStack">
+        <DueReminderBanner
+          items={dueReminderItems}
+          defaultReminderTime={state.settings.dueReminder.defaultTime}
+          settingsOpen={settingsOpen}
+          onOpenNote={openEdit}
+          onOpenCalendar={() => switchView('calendar')}
+          onSnooze={(ids, durationMs) => {
+            const targetAt = Date.now() + durationMs;
+            void api
+              .snoozeDueReminders(ids, durationMs)
+              .then(() => showToast(`已推迟至 ${fmtSnoozeTime(targetAt, Date.now())} 再提醒`))
+              .catch((e) => showToast(errorText(e), 'err'));
+          }}
+          onDismiss={(ids) =>
+            void api
+              .dismissDueReminders(ids)
+              .catch((e) => showToast(errorText(e), 'err'))
+          }
+        />
+        <UpdateBanner
+          notice={state.updateNotice}
+          install={state.updateInstall}
+          autoInstallEnabled={state.settings.autoInstallUpdates}
+          settingsOpen={settingsOpen}
+          ackedVersion={ackedUpdateVersion}
+          onAckCompleted={(ver) => setAckedUpdateVersion(ver)}
+          onDismiss={(ver) => void api.dismissUpdate(ver)}
+          onOpenNotes={() => {
+            setSettingsTab('about');
+            setSettingsExpandNotes(true);
+            setSettingsOpen(true);
+          }}
+          onInstall={(ver) => void api.installUpdate(ver, { auto: false }).catch((e) => showToast(errorText(e), 'err'))}
+          onOpenRelease={(href) => void bridge.openExternal(href)}
+        />
+      </div>
 
       <DeleteConfirm
         note={deleteTarget}

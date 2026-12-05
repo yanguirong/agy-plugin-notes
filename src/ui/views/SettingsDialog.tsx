@@ -10,6 +10,7 @@ import type {
 import { DEFAULT_NOTE_TITLE, PLUGIN_DISPLAY_NAME, PLUGIN_VERSION } from '../../shared/constants';
 import {
   AlertTriangle,
+  BellRing,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -24,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { TimePicker } from '../components/DateTimePicker';
 import { closeTopFloatingPicker } from '../components/FloatingPopover';
 import { fmtFull } from '../components/format';
 import { ModelPicker } from '../components/ModelPicker';
@@ -91,6 +93,10 @@ export function SettingsDialog({
   // General form
   const [defaultTitle, setDefaultTitle] = useState(settings.defaultTitle);
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel);
+  const [inAppReminder, setInAppReminder] = useState(settings.dueReminder.inAppEnabled);
+  const [desktopReminder, setDesktopReminder] = useState(settings.dueReminder.desktopEnabled);
+  const [reminderTime, setReminderTime] = useState(settings.dueReminder.defaultTime);
+  const [testingNotify, setTestingNotify] = useState(false);
   const [savingGeneral, setSavingGeneral] = useState(false);
 
   // About / updates
@@ -145,7 +151,10 @@ export function SettingsDialog({
 
   const generalDirty =
     (defaultTitle.trim() || DEFAULT_NOTE_TITLE) !== (settings.defaultTitle.trim() || DEFAULT_NOTE_TITLE) ||
-    defaultModel !== settings.defaultModel;
+    defaultModel !== settings.defaultModel ||
+    inAppReminder !== settings.dueReminder.inAppEnabled ||
+    desktopReminder !== settings.dueReminder.desktopEnabled ||
+    reminderTime !== settings.dueReminder.defaultTime;
   const webdavDirty =
     enabled !== settings.webdav.enabled ||
     url.trim() !== settings.webdav.url.trim() ||
@@ -176,6 +185,9 @@ export function SettingsDialog({
     }
     setDefaultTitle(settings.defaultTitle);
     setDefaultModel(settings.defaultModel);
+    setInAppReminder(settings.dueReminder.inAppEnabled);
+    setDesktopReminder(settings.dueReminder.desktopEnabled);
+    setReminderTime(settings.dueReminder.defaultTime);
     setEnabled(settings.webdav.enabled);
     setUrl(settings.webdav.url);
     setPath(settings.webdav.path);
@@ -286,13 +298,34 @@ export function SettingsDialog({
     setSavingGeneral(true);
     try {
       const nextTitle = defaultTitle.trim() || DEFAULT_NOTE_TITLE;
-      await api.updateSettings({ defaultTitle: nextTitle, defaultModel });
+      await api.updateSettings({
+        defaultTitle: nextTitle,
+        defaultModel,
+        dueReminder: {
+          inAppEnabled: inAppReminder,
+          desktopEnabled: desktopReminder,
+          defaultTime: reminderTime,
+        },
+      });
       setDefaultTitle(nextTitle);
       onToast('基础设置已保存');
     } catch (e) {
       onToast(errorText(e), 'err');
     } finally {
       setSavingGeneral(false);
+    }
+  };
+
+  const runTestDesktopNotify = async () => {
+    if (testingNotify) return;
+    setTestingNotify(true);
+    try {
+      await api.testDesktopNotification();
+      onToast('已发送系统桌面测试通知');
+    } catch (e) {
+      onToast(errorText(e), 'err');
+    } finally {
+      setTestingNotify(false);
     }
   };
 
@@ -543,6 +576,78 @@ export function SettingsDialog({
                   />
                 </div>
               </div>
+
+              <section className="sectionCard" aria-label="到期提醒">
+                <header className="sectionHead">
+                  <BellRing size={15} style={{ color: 'var(--label-2)' }} aria-hidden="true" />
+                  <h3>到期提醒</h3>
+                </header>
+
+                <div className="reminderSettingList">
+                  <div className="reminderSettingRow">
+                    <div className="reminderSettingInfo">
+                      <span className="reminderSettingTitle">应用内右下角浮卡</span>
+                      <span className="reminderSettingDesc">打开面板时集中展示当日到期与逾期项，支持稍后 1 小时或今日忽略</span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={inAppReminder}
+                      aria-label="开启应用内右下角到期提醒"
+                      className="switch"
+                      onClick={() => setInAppReminder((v) => !v)}
+                    />
+                  </div>
+
+                  <div className="reminderSettingRow">
+                    <div className="reminderSettingInfo">
+                      <span className="reminderSettingTitle">系统原生桌面通知</span>
+                      <span className="reminderSettingDesc">离开便签面板或切出 Antigravity 时自动推送桌面通知（应用内浮卡可见时不重复弹窗）</span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={desktopReminder}
+                      aria-label="开启系统原生桌面通知"
+                      className="switch"
+                      onClick={() => setDesktopReminder((v) => !v)}
+                    />
+                  </div>
+
+                  <div className="reminderSettingRow">
+                    <div className="reminderSettingInfo">
+                      <span className="reminderSettingTitle">默认提醒时刻</span>
+                      <span className="reminderSettingDesc">未单独设置具体时分的截止日期（及跨天逾期续报）在此时间点触发</span>
+                    </div>
+                    <div className="reminderTimePickerWrap">
+                      <TimePicker
+                        ariaLabel="默认提醒时刻"
+                        value={reminderTime}
+                        onChange={(next) => setReminderTime(next)}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="reminderTestRow">
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={testingNotify}
+                    onClick={() => void runTestDesktopNotify()}
+                  >
+                    {testingNotify ? (
+                      <Loader2 size={13} className="spin" aria-hidden="true" />
+                    ) : (
+                      <BellRing size={13} aria-hidden="true" />
+                    )}
+                    {testingNotify ? '发送中…' : '发送测试通知'}
+                  </button>
+                  <small className="reminderTestHint">
+                    若未弹出，请检查系统通知权限或专注助手（免打扰）设置
+                  </small>
+                </div>
+              </section>
 
               <section className="sectionCard" aria-label="从 DSH (DeepSeek Harness) 导入便签">
                 <header className="sectionHead">

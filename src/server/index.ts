@@ -2,13 +2,20 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { computeNextDueReminderWakeup } from '../shared/due-reminder';
 import { createAssetStore } from './asset-store';
 import {
   migrateLegacyDataDirIfNeeded,
   resolveDataDir,
   resolveLegacyDataDirs,
 } from './data-dir';
+import { sendDesktopNotification } from './desktop-notify';
 import { detectDshNotes, importFromDsh } from './dsh-importer';
+import {
+  createDueReminderStore,
+  createUiPresenceTracker,
+  runDueReminderTick,
+} from './due-reminder-store';
 import { createLsClient } from './ls-client';
 import { createNotesMcpServer } from './mcp-tools';
 import { createNoteStore } from './note-store';
@@ -57,6 +64,9 @@ async function main() {
   const assetStore = createAssetStore(assetsDir);
   const noteStore = createNoteStore({ dataDir, assetStore });
   await noteStore.init();
+  const dueReminderStore = createDueReminderStore({ dataDir });
+  await dueReminderStore.init();
+  const uiPresence = createUiPresenceTracker();
 
   const lsClient = createLsClient();
   const projectResolver = createProjectResolver({ lsClient });
@@ -118,6 +128,29 @@ async function main() {
     }
   };
 
+  const dueReminderTickFn = async (now: number) => {
+    const settings = await noteStore.getSettings();
+    await runDueReminderTick({
+      notes: noteStore.list(),
+      config: settings.dueReminder,
+      store: dueReminderStore,
+      notify: sendDesktopNotification,
+      shouldSuppressDesktop: (ts) => uiPresence.isPanelVisible(ts),
+      now,
+    });
+  };
+
+  const getNextDueReminderAt = async (now: number) => {
+    const settings = await noteStore.getSettings();
+    return computeNextDueReminderWakeup(
+      noteStore.list(),
+      dueReminderStore.snapshot(),
+      settings.dueReminder,
+      now,
+      'desktop',
+    );
+  };
+
   const scheduler = createBackgroundScheduler({
     dataDir,
     noteStore,
@@ -131,6 +164,8 @@ async function main() {
     lsClient,
     webdavSync,
     updateTickFn,
+    dueReminderTickFn,
+    getNextDueReminderAt,
     enableTimers: true,
   });
 
@@ -147,6 +182,10 @@ async function main() {
     getSchedulerStatus: () => scheduler.getStatus(),
     updateCheckStore,
     pluginUpdater,
+    dueReminderStore,
+    desktopNotifier: sendDesktopNotification,
+    uiPresence,
+    onDueReminderChanged: () => scheduler.nudgeDueReminders(),
   });
 
   const transport = new StdioServerTransport();

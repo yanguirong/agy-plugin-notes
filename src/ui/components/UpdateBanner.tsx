@@ -99,28 +99,28 @@ export function UpdateBanner({
       aria-live="polite"
       aria-label="插件更新提醒"
     >
-      <div className="updateBannerHead">
+      <header className="noticeHead">
         <div className="updateBannerTitle">
           <span className="updateBannerDot" data-tone={dotTone} aria-hidden="true" />
           <span>{title}</span>
+          {targetVer ? (
+            <span className="updateVerPill">
+              {currentVer ? `v${currentVer} → v${targetVer}` : `v${targetVer}`}
+            </span>
+          ) : null}
         </div>
-        {targetVer ? (
-          <span className="updateVerPill">
-            {currentVer ? `v${currentVer} → v${targetVer}` : `v${targetVer}`}
-          </span>
-        ) : null}
         {!isActiveProgress && instStatus !== 'completed' && targetVer ? (
           <button
             type="button"
-            className="iconBtn sm"
+            className="noticeCloseBtn"
             aria-label="忽略此版本"
             title="忽略此版本"
             onClick={() => onDismiss(targetVer)}
           >
-            <X size={13} />
+            <X size={13} aria-hidden="true" />
           </button>
         ) : null}
-      </div>
+      </header>
 
       <p className="updateBannerBody">{bodyText}</p>
 

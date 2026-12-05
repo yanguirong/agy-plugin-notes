@@ -28,6 +28,7 @@
   align-items: stretch;
   justify-content: center;
   margin: auto;
+  min-width: 0;
   max-width: 100%;
   max-height: calc(100vh - 72px);
   transition:
@@ -72,7 +73,7 @@
   flex-direction: column;
   gap: 10px;
   flex: 0 1 680px;
-  width: min(680px, 100%);
+  width: 680px;
   min-width: 0;
   max-height: calc(100vh - 72px);
   padding: var(--paper-pad);
@@ -900,7 +901,9 @@
 .neTaskBar {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  max-width: 100%;
   width: fit-content;
 }
 
@@ -1061,6 +1064,99 @@
   transform: rotate(180deg);
 }
 
+.neInlineDueWrap {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  max-width: 148px;
+  border-radius: 7px;
+  border: 0.5px solid var(--border-2);
+  background: var(--hover);
+  color: var(--label-2);
+  font-size: 11.5px;
+  transition:
+    border-color var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
+    background-color var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
+    color var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.neInlineDueWrap:hover {
+  border-color: var(--border-3);
+  background: var(--active);
+  color: var(--label-1);
+}
+
+.neInlineDueWrap:has(.neInlineDueBtn[data-open='true']) {
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  color: var(--label-1);
+}
+
+.neInlineDueWrap[data-set='true'] {
+  color: var(--label-1);
+}
+
+.neInlineDueWrap[data-tone='soon'] {
+  border-color: color-mix(in srgb, var(--warn) 42%, var(--border-2));
+  color: var(--warn);
+}
+
+.neInlineDueWrap[data-tone='overdue'] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-2));
+  color: var(--danger);
+}
+
+.neInlineDueBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  min-inline-size: 0;
+  padding: 0 7px;
+  border-radius: 7px;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.neInlineDueWrap[data-set='true'] .neInlineDueBtn {
+  padding-right: 4px;
+}
+
+.neInlineDueIcon {
+  flex: none;
+  color: var(--label-3);
+}
+
+.neInlineDueWrap[data-set='true'] .neInlineDueIcon {
+  color: var(--accent);
+}
+
+.neInlineDueWrap[data-tone='soon'] .neInlineDueIcon {
+  color: var(--warn);
+}
+
+.neInlineDueWrap[data-tone='overdue'] .neInlineDueIcon {
+  color: var(--danger);
+}
+
+.neInlineDueClear {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: 2px;
+  border-radius: 5px;
+  color: var(--label-3);
+  transition: background-color var(--dur-micro, 120ms), color var(--dur-micro, 120ms);
+}
+
+.neInlineDueClear:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+
 .neWsPopover {
   top: auto;
   bottom: calc(100% + 6px);
@@ -1089,33 +1185,47 @@
 }
 
 .neBridgeActions {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
 .neBridgeFeedback {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  pointer-events: none;
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 7px;
-  background: color-mix(in srgb, var(--success) 14%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--success) 32%, var(--border-2));
+  background: var(--pop, var(--raised));
   color: var(--success);
   font-size: 11.5px;
   font-weight: 500;
+  white-space: nowrap;
+  box-shadow: var(--shadow-card);
   transition:
     opacity var(--dur-fast, 180ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
     transform var(--dur-fast, 180ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
 }
 
+.neBridgeFeedback[data-tone='err'] {
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--border-2));
+  color: var(--danger);
+}
+
 .neBridgeFeedback[data-state='open'] {
   opacity: 1;
-  transform: translateX(0);
+  transform: translateY(0);
 }
 
 .neBridgeFeedback[data-state='closed'] {
   opacity: 0;
-  transform: translateX(4px);
+  transform: translateY(4px);
 }
 
 .neFoot {
