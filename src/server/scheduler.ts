@@ -55,6 +55,7 @@ export interface BackgroundScheduler {
   stop(): Promise<void>;
   tickSchedules(now?: number): Promise<void>;
   pollActiveRuns(now?: number): Promise<void>;
+  nudgeDueReminders(): void;
   getStatus(): SchedulerRuntimeStatus;
 }
 
@@ -66,6 +67,8 @@ export interface BackgroundSchedulerDeps {
   lsClient?: LsClient | null;
   webdavSync?: WebdavForSchedulerLike | null;
   updateTickFn?: (() => Promise<void>) | null;
+  dueReminderTickFn?: ((now: number) => Promise<void>) | null;
+  getNextDueReminderAt?: ((now: number) => Promise<number | null>) | null;
   isPidAliveFn?: (pid: number) => boolean;
   nowFn?: () => number;
   enableTimers?: boolean;
@@ -80,6 +83,8 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
     lsClient = null,
     webdavSync = null,
     updateTickFn = null,
+    dueReminderTickFn = null,
+    getNextDueReminderAt = null,
     isPidAliveFn = defaultIsPidAlive,
     nowFn = () => Date.now(),
     enableTimers = true,
@@ -93,12 +98,16 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
   let isLeader = false;
   let lastTickAt: number | null = null;
   let tickRunning = false;
+  let dueTickRunning = false;
+  let dueNudgePending = false;
+  let dueArmSeq = 0;
   let pollRunning = false;
 
   const idleSeenAt = new Map<string, number>();
 
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let scheduleTimer: ReturnType<typeof setInterval> | null = null;
+  let dueExactTimer: ReturnType<typeof setTimeout> | null = null;
   let runPollTimer: ReturnType<typeof setInterval> | null = null;
   let webdavTimer: ReturnType<typeof setInterval> | null = null;
   let updateTimer: ReturnType<typeof setInterval> | null = null;
@@ -160,6 +169,53 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
       }
     }
     isLeader = false;
+  }
+
+  async function armNextDueReminderTimer(): Promise<void> {
+    const seq = ++dueArmSeq;
+    if (dueExactTimer) {
+      clearTimeout(dueExactTimer);
+      dueExactTimer = null;
+    }
+    if (!enableTimers || stopped || !isLeader || !dueReminderTickFn || !getNextDueReminderAt) return;
+    const now = nowFn();
+    const nextAt = await getNextDueReminderAt(now).catch(() => null);
+    if (seq !== dueArmSeq || stopped || !isLeader || nextAt === null || !Number.isFinite(nextAt)) return;
+    if (dueExactTimer) {
+      clearTimeout(dueExactTimer);
+      dueExactTimer = null;
+    }
+    const delay = Math.min(Math.max(0, nextAt - nowFn()) + 20, 3_600_000);
+    dueExactTimer = setTimeout(() => {
+      dueExactTimer = null;
+      void runDueReminderSafe();
+    }, delay);
+    dueExactTimer.unref?.();
+  }
+
+  async function runDueReminderSafe(now = nowFn()): Promise<void> {
+    if (stopped || !dueReminderTickFn) return;
+    if (dueTickRunning) {
+      dueNudgePending = true;
+      return;
+    }
+    dueTickRunning = true;
+    try {
+      await dueReminderTickFn(now).catch(() => {});
+    } finally {
+      dueTickRunning = false;
+      if (dueNudgePending && !stopped && isLeader) {
+        dueNudgePending = false;
+        void runDueReminderSafe();
+      } else {
+        void armNextDueReminderTimer();
+      }
+    }
+  }
+
+  function nudgeDueReminders(): void {
+    if (stopped || !isLeader) return;
+    void runDueReminderSafe();
   }
 
   async function tickSchedules(now = nowFn()): Promise<void> {
@@ -277,6 +333,9 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
         }
 
         await noteStore.update(note.id, { schedule: nextSchedule }).catch(() => {});
+      }
+      if (!stopped && dueReminderTickFn) {
+        await runDueReminderSafe(now);
       }
     } finally {
       tickRunning = false;
@@ -402,14 +461,18 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
   }
 
   function stopLeaderTimers(): void {
+    dueArmSeq += 1;
+    dueNudgePending = false;
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     if (scheduleTimer) clearInterval(scheduleTimer);
+    if (dueExactTimer) clearTimeout(dueExactTimer);
     if (runPollTimer) clearInterval(runPollTimer);
     if (webdavTimer) clearInterval(webdavTimer);
     if (updateTimer) clearInterval(updateTimer);
     if (updateBootTimer) clearTimeout(updateBootTimer);
     heartbeatTimer = null;
     scheduleTimer = null;
+    dueExactTimer = null;
     runPollTimer = null;
     webdavTimer = null;
     updateTimer = null;
@@ -451,6 +514,7 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
 
     tickSchedules,
     pollActiveRuns,
+    nudgeDueReminders,
 
     getStatus(): SchedulerRuntimeStatus {
       return {
