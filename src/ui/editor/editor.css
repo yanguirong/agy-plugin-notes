@@ -240,67 +240,15 @@
   padding: 0 6px;
 }
 
-.neSelectWrap {
-  position: relative;
-  display: block;
-  width: 100%;
-  min-width: 0;
-}
-
-.neSelectWrap.neLangSelectWrap {
+.neLangSelectWrap {
   display: inline-flex;
   align-items: center;
   width: auto;
   margin-left: 2px;
 }
 
-.neSelectChevron {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: none;
-  color: var(--label-3);
-}
-
-.neLangSelectWrap .neSelectChevron {
-  right: 6px;
-}
-
-.neSelectWrap:has(select:disabled) .neSelectChevron {
-  opacity: 0.5;
-}
-
-.neLangSelect {
-  height: 24px;
+.neLangTrigger {
   max-width: 126px;
-  padding: 0 22px 0 8px;
-  border-radius: 7px;
-  border: 0.5px solid var(--border-2);
-  background-color: var(--raised);
-  color: var(--label-1);
-  font-size: 11.5px;
-  outline: none;
-  -webkit-appearance: none;
-  appearance: none;
-  cursor: pointer;
-}
-
-.neLangSelect::picker-icon,
-.neInlineSelect::picker-icon {
-  display: none;
-}
-
-.neLangSelect option {
-  background: var(--pop);
-  color: var(--label-1);
-}
-
-.neLangSelect:focus,
-.neLangSelect:focus-visible {
-  outline: none;
-  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .nePopoverWrap {
@@ -1492,7 +1440,7 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-.neSheetErrorBox .neInlineSelect {
+.neSheetErrorBox .csTrigger {
   border-color: var(--danger);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 40%, transparent);
 }

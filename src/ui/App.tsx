@@ -5,6 +5,7 @@ import {
   PROJECT_FILTER_NONE,
   buildProjectFilterOptions,
   matchesProjectFilter,
+  resolveDefaultTaskWorkspace,
   resolveWorkspaceFilterInput,
 } from '../shared/project-filter';
 import {
@@ -365,7 +366,7 @@ export default function App() {
               taskOn: true,
               taskStatus,
               taskSheetOpen: true,
-              workspace: filteredWorkspace || (state.projects[0]?.workspacePath ?? ''),
+              workspace: resolveDefaultTaskWorkspace(state.projects, filteredWorkspace),
             }
           : filteredWorkspace
             ? { workspace: filteredWorkspace }

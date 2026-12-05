@@ -25,6 +25,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CustomSelect } from '../components/CustomSelect';
 import { useDismiss, usePresence } from '../components/motion';
 import { CODE_LANGUAGES, toggleNoteCodeBlock } from './noteCodeBlock';
 import { buildMediaExtensions, type MediaAssetBridge } from './NoteMediaViews';
@@ -817,26 +818,24 @@ export function NoteEditor({
         </button>
 
         {inCodeBlock ? (
-          <span className="neSelectWrap neLangSelectWrap">
-            <select
-              className="neLangSelect"
-              {...getToolProps('codeLang')}
-              aria-label="代码块语言"
+          <span className="neLangSelectWrap">
+            <CustomSelect
+              size="compact"
+              className="neLangTrigger"
+              triggerProps={getToolProps('codeLang')}
+              ariaLabel="代码块语言"
               title="代码块语法高亮语言"
               value={codeLang}
+              options={CODE_LANGUAGES}
+              matchTriggerWidth={false}
+              minMenuWidth={136}
+              maxMenuWidth={196}
               disabled={disabled}
-              onChange={(e) => {
-                const lang = e.target.value || null;
+              onChange={(next) => {
+                const lang = next || null;
                 editor?.chain().focus().updateAttributes('codeBlock', { language: lang }).run();
               }}
-            >
-              {CODE_LANGUAGES.map((l) => (
-                <option key={l.value || '_none'} value={l.value}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={12} className="neSelectChevron" aria-hidden="true" />
+            />
           </span>
         ) : null}
 

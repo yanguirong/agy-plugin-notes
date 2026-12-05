@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { DatePicker } from '../components/DateTimePicker';
 import { NoteThumbnail, PinnedCornerMark } from '../components/NoteBits';
 import {
   dueTone,
@@ -25,7 +26,6 @@ import {
   fmtFull,
   fmtRelative,
   folderNameOf,
-  fromDateInput,
   mdSnippet,
   mdToPlainText,
   toDateInput,
@@ -49,57 +49,38 @@ const SOFT_GATED: TaskStatus[] = ['backlog', 'done', 'failed'];
 const MOVABLE_LANES: readonly TaskStatus[] = ['backlog', 'todo', 'done', 'failed'];
 
 function DueChip({ note, now, onSet }: { note: NoteRecord; now: number; onSet(v: number | null): void }) {
-  const [editing, setEditing] = useState(false);
-  const cancelledRef = useRef(false);
-  if (editing) {
-    return (
-      <input
-        type="date"
-        className="dateInput"
-        autoFocus
-        defaultValue={toDateInput(note.dueAt)}
-        aria-label="截止日期"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.stopPropagation();
-            cancelledRef.current = true;
-            setEditing(false);
-          } else if (e.key === 'Enter') {
-            e.stopPropagation();
-            (e.target as HTMLInputElement).blur();
-          }
-        }}
-        onBlur={(e) => {
-          const cancelled = cancelledRef.current;
-          cancelledRef.current = false;
-          if (!cancelled) {
-            const v = fromDateInput(e.target.value);
-            if ((v ?? null) !== (note.dueAt ?? null)) onSet(v);
-          }
-          setEditing(false);
-        }}
-      />
-    );
-  }
   const has = Boolean(note.dueAt);
   const label = has ? `修改截止日期：${toDateInput(note.dueAt)}` : '设置截止日期';
   return (
-    <button
-      type="button"
-      className={has ? 'chip' : 'chip placeholder'}
-      data-tone={has ? dueTone(note.dueAt!, now) : undefined}
-      title={has ? `截止 ${toDateInput(note.dueAt)}` : '设置截止日期'}
-      aria-label={label}
-      onClick={(e) => {
-        e.stopPropagation();
-        cancelledRef.current = false;
-        setEditing(true);
+    <DatePicker
+      ariaLabel="截止日期"
+      value={note.dueAt ?? null}
+      valueMode="start-of-day"
+      clearable
+      onChange={(next) => {
+        if ((next ?? null) !== (note.dueAt ?? null)) onSet(next);
       }}
-    >
-      <CalendarDays size={11} aria-hidden="true" />
-      <span>{has ? fmtDueChip(note.dueAt!, now) : '截止'}</span>
-    </button>
+      renderTrigger={({ ref, open, toggle }) => (
+        <button
+          ref={ref}
+          type="button"
+          className={has ? 'chip' : 'chip placeholder'}
+          data-tone={has ? dueTone(note.dueAt!, now) : undefined}
+          data-open={open || undefined}
+          title={has ? `截止 ${toDateInput(note.dueAt)}` : '设置截止日期'}
+          aria-label={label}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggle();
+          }}
+        >
+          <CalendarDays size={11} aria-hidden="true" />
+          <span>{has ? fmtDueChip(note.dueAt!, now) : '截止'}</span>
+        </button>
+      )}
+    />
   );
 }
 
