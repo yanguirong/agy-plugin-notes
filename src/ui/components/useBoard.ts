@@ -4,6 +4,7 @@ import type {
   AgyProjectOption,
   DshDetectResult,
   DshImportResult,
+  DueReminderStateMap,
   NoteRecord,
   NotesPublicSettings,
   TaskStatus,
@@ -11,7 +12,13 @@ import type {
   UpdateNotice,
   WebdavStatus,
 } from '../../shared/types';
-import { DEFAULT_NOTE_TITLE, DEFAULT_WEBDAV_INTERVAL_MIN, DEFAULT_WEBDAV_KEEP } from '../../shared/constants';
+import {
+  DEFAULT_NOTE_TITLE,
+  DEFAULT_WEBDAV_INTERVAL_MIN,
+  DEFAULT_WEBDAV_KEEP,
+  DUE_REMINDER_SNOOZE_MS,
+} from '../../shared/constants';
+import { defaultDueReminderConfig, normalizeDueReminderConfig } from '../../shared/due-reminder';
 import { bridge } from '../mcp-bridge';
 import { MODEL_FALLBACK } from './tokens';
 import { hasPendingUpdateNotice, isInstallInFlight, isSameMajor } from './updateFormat';
@@ -29,6 +36,7 @@ export interface BoardState {
   dsh: DshDetectResult | null;
   updateNotice: UpdateNotice | null;
   updateInstall: UpdateInstallState;
+  dueReminders: DueReminderStateMap;
   error: string | null;
 }
 
@@ -44,6 +52,7 @@ const DEFAULT_SETTINGS: NotesPublicSettings = {
     intervalMin: DEFAULT_WEBDAV_INTERVAL_MIN,
     keep: DEFAULT_WEBDAV_KEEP,
   },
+  dueReminder: defaultDueReminderConfig(),
   dshImportedAt: null,
   autoCheckUpdates: true,
   autoInstallUpdates: false,
@@ -63,6 +72,7 @@ function normalizeSettings(raw: any): NotesPublicSettings {
       intervalMin: Number(w.intervalMin ?? DEFAULT_WEBDAV_INTERVAL_MIN),
       keep: Number(w.keep ?? DEFAULT_WEBDAV_KEEP),
     },
+    dueReminder: normalizeDueReminderConfig(raw?.dueReminder),
     dshImportedAt: raw?.dshImportedAt ?? null,
     autoCheckUpdates: raw?.autoCheckUpdates !== false,
     autoInstallUpdates: Boolean(raw?.autoInstallUpdates),
@@ -98,16 +108,39 @@ export function useBoard() {
     dsh: null,
     updateNotice: null,
     updateInstall: { status: 'idle' },
+    dueReminders: {},
     error: null,
   });
   const revRef = useRef(0);
+  const dueRevRef = useRef(0);
   const notesRef = useRef<NoteRecord[]>([]);
   notesRef.current = state.notes;
   const autoAttemptedVersionRef = useRef('');
 
+  const applyDueReminders = useCallback((dueReminders: unknown, dueReminderRevision: unknown) => {
+    if (!dueReminders || typeof dueReminders !== 'object') return;
+    if (typeof dueReminderRevision === 'number') {
+      if (dueReminderRevision < dueRevRef.current) return;
+      dueRevRef.current = dueReminderRevision;
+    }
+    setState((s) =>
+      JSON.stringify(s.dueReminders) === JSON.stringify(dueReminders)
+        ? s
+        : { ...s, dueReminders: dueReminders as DueReminderStateMap },
+    );
+  }, []);
+
   const applySnapshot = useCallback((snap: any) => {
     if (!snap || typeof snap !== 'object') return;
     if (typeof snap.revision === 'number') revRef.current = snap.revision;
+    let nextDueReminders: DueReminderStateMap | undefined;
+    if (snap.dueReminders && typeof snap.dueReminders === 'object') {
+      const incomingDueRev = typeof snap.dueReminderRevision === 'number' ? snap.dueReminderRevision : undefined;
+      if (incomingDueRev === undefined || incomingDueRev >= dueRevRef.current) {
+        if (incomingDueRev !== undefined) dueRevRef.current = incomingDueRev;
+        nextDueReminders = snap.dueReminders as DueReminderStateMap;
+      }
+    }
     setState((s) => ({
       ...s,
       loading: false,
@@ -123,6 +156,7 @@ export function useBoard() {
         'updateInstall' in snap && snap.updateInstall
           ? (snap.updateInstall as UpdateInstallState)
           : s.updateInstall,
+      dueReminders: nextDueReminders ?? s.dueReminders,
     }));
   }, []);
 
@@ -132,7 +166,8 @@ export function useBoard() {
 
   const reload = useCallback(async () => {
     try {
-      applySnapshot(await bridge.rpc('bootstrap'));
+      const uiVisible = document.visibilityState === 'visible';
+      applySnapshot(await bridge.rpc('bootstrap', { uiVisible, clientId: bridge.clientId }));
     } catch (e) {
       setError(e);
     }
@@ -149,7 +184,11 @@ export function useBoard() {
         stop = bridge.startPolling(
           () => revRef.current,
           (r) => {
-            if (!r || r.changed === false) return;
+            if (!r) return;
+            if (r.changed === false) {
+              applyDueReminders(r.dueReminders, r.dueReminderRevision);
+              return;
+            }
             if (typeof r.revision === 'number' && r.revision <= revRef.current) return;
             if (Array.isArray(r.notes)) applySnapshot(r);
             else void reload();
@@ -163,7 +202,7 @@ export function useBoard() {
       cancelled = true;
       stop();
     };
-  }, [reload, applySnapshot, setError]);
+  }, [reload, applySnapshot, applyDueReminders, setError]);
 
   const upsert = useCallback((note: NoteRecord | null, revision?: number) => {
     if (typeof revision === 'number') revRef.current = Math.max(revRef.current, revision);
@@ -222,7 +261,11 @@ export function useBoard() {
           id,
           (n) => {
             const next: any = { ...n, ...patch, updatedAt: Date.now() };
-            if (patch.dueAt === null) delete next.dueAt;
+            if (patch.dueAt === null) {
+              delete next.dueAt;
+              delete next.dueHasTime;
+            }
+            if (patch.dueHasTime === false || patch.dueHasTime === null) delete next.dueHasTime;
             if (patch.schedule === null) delete next.schedule;
             if (patch.lane && typeof patch.lane === 'object') next.lane = { ...n.lane, ...(patch.lane as object) };
             return next;
@@ -372,8 +415,24 @@ export function useBoard() {
           return null;
         }
       },
+
+      async dismissDueReminders(noteIds: string[]) {
+        if (!noteIds.length) return;
+        const r = await bridge.rpc<any>('due_reminder_dismiss', { noteIds });
+        applyDueReminders(r?.dueReminders, r?.dueReminderRevision);
+      },
+
+      async snoozeDueReminders(noteIds: string[], durationMs = DUE_REMINDER_SNOOZE_MS) {
+        if (!noteIds.length) return;
+        const r = await bridge.rpc<any>('due_reminder_snooze', { noteIds, durationMs });
+        applyDueReminders(r?.dueReminders, r?.dueReminderRevision);
+      },
+
+      async testDesktopNotification() {
+        await bridge.rpc<any>('due_reminder_test');
+      },
     }),
-    [reload, setError, upsert, mutate],
+    [reload, setError, upsert, mutate, applyDueReminders],
   );
 
   // Automatic GitHub update check (12s after load + every 6h; server enforces 12h TTL).

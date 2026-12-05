@@ -98,6 +98,10 @@ class NotesBridge {
   private readonly launchListeners = new Set<(args: LaunchArgs) => void>();
   private pendingLaunch: LaunchArgs | null = null;
   private readyPromise: Promise<void> | null = null;
+  readonly clientId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `ui-${Math.random().toString(36).slice(2)}-${Date.now()}`;
   caps: HostCaps = { message: false, updateModelContext: false, openLinks: false };
 
   connect(): Promise<void> {
@@ -209,39 +213,79 @@ class NotesBridge {
     this.assets.set(ref.trim(), Promise.resolve(data));
   }
 
-  /** Visibility-aware revision poll; pauses while the (LRU-cached) frame is hidden. */
+  /** Visibility-aware revision poll; pauses interval while hidden and reports live panel visibility. */
   startPolling(getRevision: () => number, onResult: (r: any) => void): () => void {
     let timer = 0;
     let busy = false;
     let stopped = false;
-    const tick = async () => {
-      if (stopped || busy || document.visibilityState === 'hidden') return;
+    let pendingVisibilitySync: boolean | null = null;
+    const tick = async (allowHidden = false, forcedVisible?: boolean) => {
+      if (stopped) return;
+      const uiVisible = forcedVisible ?? document.visibilityState === 'visible';
+      if (busy) {
+        if (allowHidden) pendingVisibilitySync = uiVisible;
+        return;
+      }
+      if (!allowHidden && !uiVisible) return;
       busy = true;
       try {
-        onResult(await this.rpc('poll', { sinceRevision: getRevision() }));
+        onResult(
+          await this.rpc('poll', {
+            sinceRevision: getRevision(),
+            uiVisible,
+            clientId: this.clientId,
+          }),
+        );
       } catch {
         /* transient: next tick retries */
       } finally {
         busy = false;
+        if (pendingVisibilitySync !== null && !stopped) {
+          const nextVis = pendingVisibilitySync;
+          pendingVisibilitySync = null;
+          void tick(true, nextVis);
+        }
       }
     };
     const arm = () => {
       window.clearInterval(timer);
-      if (document.visibilityState !== 'hidden') timer = window.setInterval(tick, POLL_MS);
+      if (document.visibilityState !== 'hidden') timer = window.setInterval(() => void tick(false), POLL_MS);
     };
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void tick();
+      void tick(true);
       arm();
     };
-    const onFocus = () => void tick();
+    const onFocus = () => void tick(false);
+    const onPageHide = () => {
+      if (isPreview && typeof navigator.sendBeacon === 'function') {
+        try {
+          const blob = new Blob(
+            [
+              JSON.stringify({
+                action: 'poll',
+                payload: { sinceRevision: getRevision(), uiVisible: false, clientId: this.clientId },
+              }),
+            ],
+            { type: 'application/json' },
+          );
+          navigator.sendBeacon('/__preview_rpc', blob);
+          return;
+        } catch {
+          /* fall through */
+        }
+      }
+      void tick(true, false);
+    };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onFocus);
+    window.addEventListener('pagehide', onPageHide);
     arm();
     return () => {
       stopped = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pagehide', onPageHide);
     };
   }
 

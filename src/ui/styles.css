@@ -1140,6 +1140,7 @@ select.field option {
 .cardHead {
   display: flex;
   align-items: center;
+  flex: none;
   gap: 6px;
   min-width: 0;
 }
@@ -1167,7 +1168,7 @@ select.field option {
   word-break: break-word;
 }
 
-.snippet.empty {
+.snippet.is-empty {
   color: var(--label-4);
   font-style: italic;
 }
@@ -1175,6 +1176,7 @@ select.field option {
 .thumb {
   display: grid;
   place-items: center;
+  flex: none;
   border-radius: 8px;
   overflow: hidden;
   background: color-mix(in srgb, var(--label-1) 5%, transparent);
@@ -1247,6 +1249,7 @@ select.field option {
   position: relative;
   display: flex;
   align-items: center;
+  flex: none;
   gap: 7px;
   min-height: 24px;
   margin-top: auto;
@@ -1313,18 +1316,29 @@ select.field option {
 }
 
 .cardWrap:hover .actions,
-.cardWrap:has(:focus-visible) .actions {
+.cardWrap:has(:focus-visible) .actions,
+.actions[data-copy-state] {
   opacity: 1;
   transform: translate(0, -50%);
   pointer-events: auto;
 }
 
 .actions .iconBtn {
+  min-inline-size: 24px;
+  min-block-size: 24px;
   width: 24px;
   height: 24px;
   border-radius: 7px;
   color: var(--label-2);
   background: color-mix(in srgb, var(--card) 70%, transparent);
+}
+
+.iconBtn[data-copied='true'] {
+  color: var(--success);
+}
+
+.iconBtn[data-failed='true'] {
+  color: var(--danger);
 }
 
 /* ---------- paper wall ---------- */
@@ -1348,6 +1362,10 @@ select.field option {
 
 .wallCard .thumb img {
   max-height: 110px;
+}
+
+.wallCard:not(:has(.snippet)) .thumb img {
+  max-height: 156px;
 }
 
 .wallCard .snippet {
@@ -1539,6 +1557,14 @@ select.field option {
   font-size: 15px;
   font-weight: 600;
   color: var(--label-1);
+}
+
+.kanbanEmptySub {
+  margin: -4px 0 2px;
+  max-width: 340px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--label-3);
 }
 
 .kanban {
@@ -1997,6 +2023,100 @@ button.chip:hover {
 .archHint button:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.kanbanArchiveDrawer {
+  flex: none;
+  margin: 0 16px 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-2);
+}
+
+.kanbanArchiveGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  max-height: min(210px, 34vh);
+  overflow-y: auto;
+  padding: 8px 2px 2px;
+}
+
+.kanbanArchiveCard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 8px 8px 11px;
+  border-radius: 12px;
+  background-color: var(--card);
+  background-image: linear-gradient(327deg, color-mix(in srgb, var(--ring) var(--glow-strength), transparent), transparent 40%);
+  border: 0.5px solid var(--border-1);
+  opacity: 0.8;
+  cursor: pointer;
+  transition:
+    opacity var(--dur-fast) var(--ease-snappy),
+    border-color var(--dur-fast) var(--ease-snappy),
+    background-color var(--dur-fast) var(--ease-snappy);
+}
+
+.kanbanArchiveCard:hover,
+.kanbanArchiveCard:focus-visible {
+  opacity: 1;
+  border-color: var(--border-2);
+}
+
+.kanbanArchiveCard:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
+.kanbanArchiveMain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.kanbanArchiveHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kanbanArchiveTitle {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--label-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kanbanArchiveMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--label-3);
+}
+
+.kanbanArchiveMeta time {
+  flex: none;
+  white-space: nowrap;
+}
+
+.kanbanArchiveActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
 }
 
 /* ---------- calendar ---------- */
@@ -2868,6 +2988,9 @@ button.chip:hover {
   .archHint {
     padding: 0 12px 10px;
   }
+  .kanbanArchiveDrawer {
+    margin: 0 12px 10px;
+  }
   .calendar {
     padding: 4px 12px 14px;
   }
@@ -2971,19 +3094,31 @@ button.chip:hover {
   pointer-events: none;
 }
 
-.updateBanner {
+.floatingNoticeStack {
   position: fixed;
   right: 16px;
   bottom: 16px;
   z-index: 160;
-  width: min(356px, calc(100vw - 32px));
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 0.5px solid var(--border-2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  width: min(328px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.updateBanner {
+  position: relative;
+  width: 100%;
+  padding: 11px 13px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-2);
+  pointer-events: auto;
   background: var(--pop);
   color: var(--label-1);
   box-shadow: var(--shadow-pop);
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   transition: opacity var(--dur-fast) var(--ease-snappy), transform var(--dur-fast) var(--ease-snappy);
 }
@@ -2998,11 +3133,38 @@ button.chip:hover {
   pointer-events: none;
 }
 
-.updateBannerHead {
+.noticeHead {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   min-width: 0;
+}
+
+.noticeKicker {
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--label-3);
+}
+
+.noticeCloseBtn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-right: -4px;
+  border-radius: 6px;
+  color: var(--label-3);
+  transition:
+    background-color var(--dur-micro) var(--ease-snappy),
+    color var(--dur-micro) var(--ease-snappy);
+}
+
+.noticeCloseBtn:hover {
+  background: var(--hover);
+  color: var(--label-1);
 }
 
 .updateBannerTitle {
@@ -3010,13 +3172,13 @@ button.chip:hover {
   align-items: center;
   gap: 7px;
   min-width: 0;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 .updateBannerDot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   flex: none;
   background: var(--accent);
@@ -3030,15 +3192,330 @@ button.chip:hover {
   background: var(--danger);
 }
 
-.updateVerPill {
-  margin-left: auto;
+.dueNoticeList {
+  display: flex;
+  flex-direction: column;
+}
+
+.dueNoticeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 6px;
+  border-radius: 8px;
+  text-align: left;
+  color: var(--label-1);
+  transition: background-color var(--dur-micro) var(--ease-snappy);
+}
+
+.dueNoticeRow + .dueNoticeRow {
+  position: relative;
+  margin-top: 2px;
+}
+
+.dueNoticeRow + .dueNoticeRow::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 6px;
+  right: 6px;
+  height: 1px;
+  background: var(--border-1);
+}
+
+.dueNoticeRow:hover {
+  background: var(--hover);
+}
+
+.dueNoticeMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.dueNoticeTitle {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--label-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dueNoticeSub {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.dueNoticeStatus {
+  font-weight: 500;
+  color: var(--warn);
+}
+
+.dueNoticeStatus[data-tone='overdue'] {
+  color: var(--danger);
+}
+
+.dueNoticeSep,
+.dueNoticeDomain {
+  color: var(--label-3);
+}
+
+.dueNoticeChevron {
   flex: none;
-  padding: 1px 7px;
+  color: var(--label-4);
+  opacity: 0;
+  transform: translateX(-2px);
+  transition:
+    opacity var(--dur-fast) var(--ease-snappy),
+    transform var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-snappy);
+}
+
+.dueNoticeRow:hover .dueNoticeChevron,
+.dueNoticeRow:focus-visible .dueNoticeChevron {
+  opacity: 1;
+  transform: translateX(0);
+  color: var(--label-2);
+}
+
+.dueNoticeMore {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  align-self: flex-start;
+  margin-top: 3px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  color: var(--label-3);
+  font-size: 11.5px;
+  transition: color var(--dur-micro) var(--ease-snappy), background-color var(--dur-micro) var(--ease-snappy);
+}
+
+.dueNoticeMore:hover {
+  color: var(--label-1);
+  background: var(--hover);
+}
+
+.noticeFoot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--border-1);
+}
+
+.noticeQuietBtn {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--label-3);
+  transition: color var(--dur-micro) var(--ease-snappy), background-color var(--dur-micro) var(--ease-snappy);
+}
+
+.noticeQuietBtn:hover {
+  color: var(--label-1);
+  background: var(--hover);
+}
+
+.dueSnoozeWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.noticeSnoozeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px 0 10px;
+  border-radius: 7px;
+  border: 0.5px solid var(--border-2);
+  background: var(--hover);
+  color: var(--label-1);
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background-color var(--dur-micro) var(--ease-snappy),
+    border-color var(--dur-micro) var(--ease-snappy),
+    transform var(--dur-micro) var(--ease-snappy);
+}
+
+.noticeSnoozeBtn:hover {
+  background: var(--active);
+  border-color: var(--border-3);
+}
+
+.noticeSnoozeBtn:active {
+  transform: scale(0.97);
+}
+
+.noticeSnoozeCaret {
+  color: var(--label-3);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.noticeSnoozeCaret[data-open='true'] {
+  transform: rotate(180deg);
+}
+
+.dueSnoozeMenu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 10;
+  min-width: 160px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-2);
+  background: var(--pop);
+  box-shadow: var(--shadow-pop);
+  transform-origin: bottom right;
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dueSnoozeMenu::after {
+  content: '';
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  bottom: -10px;
+  height: 10px;
+}
+
+.dueSnoozeMenu[data-state='open'] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.dueSnoozeMenu[data-state='closed'] {
+  opacity: 0;
+  transform: translateY(6px) scale(0.96);
+  pointer-events: none;
+}
+
+.dueSnoozeList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dueSnoozeOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: 28px;
+  flex: none;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--label-1);
+  text-align: left;
+  transition: background-color var(--dur-micro) var(--ease-snappy), color var(--dur-micro) var(--ease-snappy);
+}
+
+.dueSnoozeOption:hover,
+.dueSnoozeOption:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.dueSnoozeOption[data-default='true'] .dueSnoozeLabel {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.dueSnoozeTime {
+  font-size: 11px;
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.dueSnoozeHint {
+  flex: none;
+  font-size: 11px;
+  color: var(--label-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.reminderSettingList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reminderSettingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reminderSettingInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reminderSettingTitle {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--label-1);
+}
+
+.reminderSettingDesc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--label-3);
+}
+
+.reminderTimePickerWrap {
+  flex: none;
+  width: 106px;
+}
+
+.reminderTestRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.reminderTestHint {
+  color: var(--label-3);
+  font-size: 11.5px;
+}
+
+.updateVerPill {
+  flex: none;
+  padding: 1px 6px;
   border-radius: 999px;
   background: var(--lane);
   border: 0.5px solid var(--border-1);
-  color: var(--label-2);
-  font-size: 11px;
+  color: var(--label-3);
+  font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3228,7 +3705,7 @@ button.chip:hover {
 }
 
 @media (max-width: 480px) {
-  .updateBanner {
+  .floatingNoticeStack {
     right: 12px;
     left: 12px;
     bottom: 12px;
@@ -3792,6 +4269,8 @@ button.chip:hover {
   padding: 10px;
   gap: 6px;
   user-select: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .dpHead {
@@ -3799,6 +4278,99 @@ button.chip:hover {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  height: 24px;
+  flex: none;
+}
+
+.dpBackDateBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px 0 4px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--label-2);
+  transition: background-color var(--dur-micro) var(--ease-snappy), color var(--dur-micro) var(--ease-snappy);
+}
+
+.dpBackDateBtn:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+
+.dpHeadSubDate {
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.dpStage {
+  height: 212px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dpDatePane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+}
+
+.dpTimePane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  min-height: 0;
+}
+
+.dpQuickRow {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  flex: none;
+}
+
+.dpQuickChip {
+  height: 24px;
+  border-radius: 7px;
+  border: 0.5px solid var(--border-2);
+  background: var(--lane);
+  color: var(--label-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color var(--dur-micro) var(--ease-snappy),
+    border-color var(--dur-micro) var(--ease-snappy),
+    color var(--dur-micro) var(--ease-snappy);
+}
+
+.dpQuickChip:hover {
+  background: var(--hover);
+  border-color: var(--border-3);
+  color: var(--label-1);
+}
+
+.dpQuickChip[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.dpQuickChip.is-now {
+  color: var(--accent);
+}
+
+.dpInlineTpCols {
+  flex: 1;
+  height: auto;
+  min-height: 0;
 }
 
 .dpMonthLabel {
@@ -3879,6 +4451,8 @@ button.chip:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  height: 34px;
+  flex: none;
   padding-top: 6px;
   border-top: 0.5px solid var(--border-1);
 }
@@ -3891,35 +4465,149 @@ button.chip:hover {
   color: var(--label-2);
 }
 
-.dpTimeControls {
+.dpSwitchLabel {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--label-2);
+  cursor: pointer;
+  user-select: none;
 }
 
-.dpTimeInput {
-  width: 44px;
+.dpMiniSwitchInput {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.dpMiniSwitchTrack {
+  position: relative;
+  width: 26px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--border-2);
+  flex: none;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.dpMiniSwitchTrack::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition: transform var(--dur-med) var(--ease-spring);
+}
+
+.dpMiniSwitchInput:checked + .dpMiniSwitchTrack {
+  background: var(--accent);
+}
+
+.dpMiniSwitchInput:checked + .dpMiniSwitchTrack::after {
+  transform: translateX(11px);
+}
+
+.dpMiniSwitchInput:focus-visible + .dpMiniSwitchTrack {
+  outline: 2px solid color-mix(in srgb, var(--accent) 85%, transparent);
+  outline-offset: 2px;
+}
+
+.dpTimeRightSlot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
   height: 26px;
-  padding: 0 4px;
-  border-radius: 7px;
+}
+
+.dpTimeDefaultHint {
+  font-size: 11px;
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.dpTimeCapsule {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 3px;
+  border-radius: 8px;
   border: 1px solid var(--border-2);
   background: var(--field);
-  color: var(--label-1);
+  transition:
+    border-color var(--dur-micro) var(--ease-snappy),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.dpTimeCapsule:focus-within,
+.dpTimeCapsule[data-expanded='true'] {
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.dpTimeSeg {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 5px;
   font-size: 12.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  text-align: center;
-  outline: none;
+  color: var(--label-1);
+  cursor: ns-resize;
+  transition: background-color var(--dur-micro) var(--ease-snappy), color var(--dur-micro) var(--ease-snappy);
 }
 
-.dpTimeInput:focus {
-  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+.dpTimeSeg:hover {
+  background: var(--hover);
+}
+
+.dpTimeSeg:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
 }
 
 .dpTimeColon {
+  padding: 0 1px;
   font-weight: 600;
   color: var(--label-3);
+  user-select: none;
+}
+
+.dpCapsuleSep {
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: var(--border-2);
+}
+
+.dpCapsuleListBtn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--label-3);
+  transition: background-color var(--dur-micro) var(--ease-snappy), color var(--dur-micro) var(--ease-snappy);
+}
+
+.dpCapsuleListBtn:hover {
+  background: var(--hover);
+  color: var(--label-1);
+}
+
+.dpCapsuleListBtn[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
 }
 
 .dpFoot {
@@ -3927,6 +4615,8 @@ button.chip:hover {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  height: 32px;
+  flex: none;
   padding-top: 6px;
   border-top: 0.5px solid var(--border-1);
 }
