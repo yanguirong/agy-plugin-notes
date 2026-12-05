@@ -501,6 +501,30 @@ test('mcp-tools: verifies ui:// resource, open_notes_board (<4KB), 8 notes_* too
     const listed = await client.callTool({ name: 'notes_list', arguments: {} });
     assert.equal(listed.structuredContent.notes.length, 2);
 
+    const listedNotesOnly = await client.callTool({
+      name: 'notes_list',
+      arguments: { kind: 'note' },
+    });
+    assert.deepEqual(
+      listedNotesOnly.structuredContent.notes.map((n) => n.id),
+      [unboundId],
+    );
+
+    const listedTasksOnly = await client.callTool({
+      name: 'notes_list',
+      arguments: { kind: 'task' },
+    });
+    assert.deepEqual(
+      listedTasksOnly.structuredContent.notes.map((n) => n.id),
+      [noteId],
+    );
+
+    const openWithBoth = await client.callTool({ name: 'open_notes_board', arguments: {} });
+    assert.equal(openWithBoth.structuredContent?.activeCount, 2);
+    assert.equal(openWithBoth.structuredContent?.wallNoteCount, 1);
+    assert.equal(openWithBoth.structuredContent?.taskCount, 1);
+    assert.equal(openWithBoth.structuredContent?.openTaskCount, 1);
+
     const listedAlpha = await client.callTool({
       name: 'notes_list',
       arguments: { workspace: 'd:/projects/alpha/' },

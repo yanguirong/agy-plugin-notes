@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveDefaultTaskWorkspace } from '../src/shared/project-filter.ts';
+import { buildProjectFilterOptions, resolveDefaultTaskWorkspace } from '../src/shared/project-filter.ts';
+import { resolveNoteCopyText } from '../src/ui/components/clipboard.ts';
 import {
   formatSelectedModelParts,
   groupModelOptions,
@@ -134,4 +135,37 @@ test('model-groups: identifyModelBrand, parseModelVariant, and formatSelectedMod
     variant: '',
   });
   assert.equal(formatSelectedModelParts('', catalog), null);
+});
+
+test('resolveNoteCopyText: preserves raw Markdown body verbatim and falls back to trimmed title', () => {
+  const promptBody = '请扮演资深架构师：\n- 先给结论\n- 再给权衡\n\n```ts\nconst x = 1;\n```';
+  assert.equal(resolveNoteCopyText({ title: '代码评审提示词', text: promptBody }), promptBody);
+  assert.equal(resolveNoteCopyText({ title: '  仅标题备忘  ', text: '   \n\t ' }), '仅标题备忘');
+  assert.equal(resolveNoteCopyText({ title: '', text: '' }), '');
+});
+
+test('buildProjectFilterOptions: Paper Wall scope excludes Kanban tasks while keeping project counts accurate', () => {
+  const projects = [
+    { id: 'p-a', projectId: 'p-a', name: 'alpha', workspacePath: 'D:\\Projects\\alpha' },
+    { id: 'p-b', projectId: 'p-b', name: 'beta', workspacePath: 'D:\\Projects\\beta' },
+  ];
+  const notes = [
+    { id: 'n1', title: 'Prompt A', text: 'p', pinned: false, archived: false, color: 'yellow', origin: 'user', workspace: 'D:\\Projects\\alpha', createdAt: 1, updatedAt: 1 },
+    { id: 'n2', title: 'Global Prompt', text: 'p', pinned: false, archived: false, color: 'blue', origin: 'user', createdAt: 2, updatedAt: 2 },
+    { id: 't1', title: 'Task Alpha', text: 't', pinned: false, archived: false, color: 'green', origin: 'user', workspace: 'D:\\Projects\\alpha', lane: { status: 'todo' }, createdAt: 3, updatedAt: 3 },
+    { id: 't2', title: 'Task Beta', text: 't', pinned: false, archived: false, color: 'pink', origin: 'user', workspace: 'D:\\Projects\\beta', lane: { status: 'done' }, createdAt: 4, updatedAt: 4 },
+    { id: 'n3', title: 'Archived Prompt', text: 'p', pinned: false, archived: true, color: 'gray', origin: 'user', workspace: 'D:\\Projects\\beta', createdAt: 5, updatedAt: 5 },
+  ];
+
+  const wallScope = buildProjectFilterOptions(projects, notes, (n) => !n.archived && !n.lane);
+  assert.equal(wallScope.totalCount, 2);
+  assert.equal(wallScope.unboundCount, 1);
+  assert.equal(wallScope.options.find((o) => o.projectId === 'p-a')?.count, 1);
+  assert.equal(wallScope.options.find((o) => o.projectId === 'p-b')?.count, 0);
+
+  const kanbanScope = buildProjectFilterOptions(projects, notes, (n) => !n.archived && Boolean(n.lane));
+  assert.equal(kanbanScope.totalCount, 2);
+  assert.equal(kanbanScope.unboundCount, 0);
+  assert.equal(kanbanScope.options.find((o) => o.projectId === 'p-a')?.count, 1);
+  assert.equal(kanbanScope.options.find((o) => o.projectId === 'p-b')?.count, 1);
 });
