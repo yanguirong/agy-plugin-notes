@@ -1,6 +1,6 @@
 export const PLUGIN_NAME = 'agy-plugin-notes';
 export const PLUGIN_DISPLAY_NAME = '智能便签';
-export const PLUGIN_VERSION = '0.2.0';
+export const PLUGIN_VERSION = '0.2.1';
 
 export const APP_RESOURCE_URI = 'ui://agy-plugin-notes/app.html';
 export const APP_MIME_TYPE = 'text/html;profile=mcp-app';
