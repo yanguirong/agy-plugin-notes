@@ -1,5 +1,16 @@
 # 更新日志 (Changelog)
 
+## 0.2.4 - 2026-12-06
+
+### 修复
+
+- **修复未打开智能便签面板（停留在聊天页、收起侧栏或切到其他软件）时漏弹系统原生桌面通知的问题。** Antigravity 在切走插件页或收起侧栏后会将插件 iframe 保活隐藏在后台 DOM 中，按 W3C 规范隐藏 iframe 的 `document.visibilityState` 仍保持 `'visible'`，导致旧版持续上报 `uiVisible: true` 并误静默系统桌面通知。现新增真实面板绘制可见性监测器（联合校验顶层窗口可见态、视口真实几何尺寸 `>= 40×40px`、`IntersectionObserver` 视口相交状态与 `requestAnimationFrame` 绘制存活探针），隐藏/收起时立即上报 `uiVisible: false` 并暂停后台轮询；面板真正展开可见（含主页面与右侧栏展开状态）时则继续仅弹应用内极简浮卡、不重复打扰。
+- **加固服务端提醒静默兜底与 Windows 桌面通知容错。** `bootstrap` 缺省 `uiVisible` 改为默认 `false`（宁可兜底推送、绝不误静默），面板存活心跳 TTL 从 `6.5s` 收紧至 `4.5s` 以缩短异常退出盲窗；Windows `AppUserModelID` 探测超时放宽至 `10s`，偶发超时仅当次回退而不再永久缓存回退 ID。
+
+### 验证情况
+
+本版已通过 `pnpm run typecheck`、`pnpm run build`、`pnpm run test:all`（49/49 全部通过，含隐藏保活 iframe 可见性判定、`bootstrap` 默认非静默与 stdio E2E/CSP 验收）、`pnpm run pack:release` 与 `pnpm run release:notes` 校验，并在本机 Antigravity 真机中实测通过全部 4 项到期提醒场景（聊天页未开便签弹系统通知、切到其他软件弹系统通知、右侧栏展开且焦点在左侧聊天区仅弹应用内浮卡不重复弹系统通知、侧栏打开但收起不可见时由系统通知兜底）。
+
 ## 0.2.3 - 2026-12-06
 
 ### 新功能

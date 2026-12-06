@@ -1,5 +1,6 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import { PLUGIN_DISPLAY_NAME, PLUGIN_VERSION } from '../shared/constants';
+import { createPanelVisibilityMonitor } from './components/panel-visibility';
 
 export interface LaunchArgs {
   view?: 'wall' | 'kanban' | 'calendar';
@@ -96,6 +97,7 @@ class NotesBridge {
   private readonly limiter = new Limiter(MAX_IN_FLIGHT);
   private readonly assets = new Map<string, Promise<AssetData | null>>();
   private readonly launchListeners = new Set<(args: LaunchArgs) => void>();
+  private readonly panelVisibility = createPanelVisibilityMonitor();
   private pendingLaunch: LaunchArgs | null = null;
   private readyPromise: Promise<void> | null = null;
   readonly clientId =
@@ -103,6 +105,10 @@ class NotesBridge {
       ? crypto.randomUUID()
       : `ui-${Math.random().toString(36).slice(2)}-${Date.now()}`;
   caps: HostCaps = { message: false, updateModelContext: false, openLinks: false };
+
+  isPanelVisible(): boolean {
+    return this.panelVisibility.isVisible();
+  }
 
   connect(): Promise<void> {
     this.readyPromise ??= this.doConnect();
@@ -213,7 +219,7 @@ class NotesBridge {
     this.assets.set(ref.trim(), Promise.resolve(data));
   }
 
-  /** Visibility-aware revision poll; pauses interval while hidden and reports live panel visibility. */
+  /** Visibility-aware revision poll; pauses interval while hidden/occluded and reports live painted visibility. */
   startPolling(getRevision: () => number, onResult: (r: any) => void): () => void {
     let timer = 0;
     let busy = false;
@@ -221,7 +227,7 @@ class NotesBridge {
     let pendingVisibilitySync: boolean | null = null;
     const tick = async (allowHidden = false, forcedVisible?: boolean) => {
       if (stopped) return;
-      const uiVisible = forcedVisible ?? document.visibilityState === 'visible';
+      const uiVisible = forcedVisible ?? this.panelVisibility.isVisible();
       if (busy) {
         if (allowHidden) pendingVisibilitySync = uiVisible;
         return;
@@ -249,13 +255,20 @@ class NotesBridge {
     };
     const arm = () => {
       window.clearInterval(timer);
-      if (document.visibilityState !== 'hidden') timer = window.setInterval(() => void tick(false), POLL_MS);
+      if (this.panelVisibility.isVisible()) {
+        timer = window.setInterval(() => {
+          this.panelVisibility.probePaintLiveness();
+          void tick(false);
+        }, POLL_MS);
+      }
     };
-    const onVisible = () => {
-      void tick(true);
+    const unsubVisibility = this.panelVisibility.subscribe((visible) => {
+      void tick(true, visible);
       arm();
+    });
+    const onFocus = () => {
+      if (this.panelVisibility.isVisible()) void tick(false);
     };
-    const onFocus = () => void tick(false);
     const onPageHide = () => {
       if (isPreview && typeof navigator.sendBeacon === 'function') {
         try {
@@ -276,14 +289,14 @@ class NotesBridge {
       }
       void tick(true, false);
     };
-    document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onFocus);
     window.addEventListener('pagehide', onPageHide);
     arm();
+    if (this.panelVisibility.isVisible()) void tick(false);
     return () => {
       stopped = true;
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
+      unsubVisibility();
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('pagehide', onPageHide);
     };
