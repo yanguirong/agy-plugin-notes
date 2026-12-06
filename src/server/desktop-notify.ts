@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-const NOTIFY_TIMEOUT_MS = 6_000;
+const NOTIFY_TIMEOUT_MS = 10_000;
 const ANTIGRAVITY_WINDOWS_AUMID = 'electron.app.Antigravity';
 const WINDOWS_POWERSHELL_AUMID =
   '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';
@@ -70,12 +70,13 @@ async function resolveWindowsAppId(): Promise<string> {
       );
       const found = String(stdout ?? '').trim().split(/\r?\n/u)[0]?.trim();
       cachedWindowsAppId = found || WINDOWS_POWERSHELL_AUMID;
+      return cachedWindowsAppId;
     } catch {
-      cachedWindowsAppId = WINDOWS_POWERSHELL_AUMID;
+      // Transient PowerShell timeout/error: fall back for this toast without permanently caching fallback AUMID.
+      return WINDOWS_POWERSHELL_AUMID;
     } finally {
       resolvingWindowsAppId = null;
     }
-    return cachedWindowsAppId;
   })();
 
   return resolvingWindowsAppId;

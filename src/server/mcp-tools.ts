@@ -274,7 +274,7 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
     switch (action) {
       case 'bootstrap': {
         uiPresence?.record({
-          visible: typeof payload.uiVisible === 'boolean' ? payload.uiVisible : true,
+          visible: typeof payload.uiVisible === 'boolean' ? payload.uiVisible : false,
           clientId: typeof payload.clientId === 'string' ? payload.clientId : undefined,
         });
         const [projects, models, dshStatus, settings, webdavStatus, updateNotice] = await Promise.all([

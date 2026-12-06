@@ -19,6 +19,7 @@ import {
 } from '../src/server/due-reminder-store.ts';
 import { createNotesAppRpcHandler } from '../src/server/mcp-tools.ts';
 import { createNoteStore } from '../src/server/note-store.ts';
+import { evaluatePanelVisibility } from '../src/ui/components/panel-visibility.ts';
 import { fmtDueChip, dueTone, fmtSnoozeTime } from '../src/ui/components/format.ts';
 import { buildSnoozeOptions } from '../src/ui/components/DueReminderBanner.tsx';
 import { wrapCycle } from '../src/ui/components/DateTimePicker.tsx';
@@ -235,6 +236,7 @@ test('desktop-notify & rpc: escapes XML safely, defaults to Antigravity AUMID, w
     assert.equal(note.dueHasTime, true);
 
     const calls = [];
+    const uiPresence = createUiPresenceTracker();
     const rpc = createNotesAppRpcHandler({
       pluginRoot: process.cwd(),
       noteStore,
@@ -264,11 +266,20 @@ test('desktop-notify & rpc: escapes XML safely, defaults to Antigravity AUMID, w
       },
       getSchedulerStatus: () => ({ isLeader: true, activeRunCount: 0, lastTickAt: null }),
       dueReminderStore,
+      uiPresence,
       desktopNotifier: async (payload) => {
         calls.push(payload);
         return { ok: true };
       },
     });
+
+    // bootstrap without uiVisible fails open (never falsely suppresses desktop notifications)
+    await rpc('bootstrap', { clientId: 'c-hidden' });
+    assert.equal(uiPresence.isPanelVisible(), false);
+    await rpc('bootstrap', { uiVisible: true, clientId: 'c-open' });
+    assert.equal(uiPresence.isPanelVisible(), true);
+    await rpc('poll', { sinceRevision: 0, uiVisible: false, clientId: 'c-open' });
+    assert.equal(uiPresence.isPanelVisible(), false);
 
     const updatedSettings = await rpc('update_settings', {
       patch: { dueReminder: { inAppEnabled: true, desktopEnabled: false, defaultTime: '08:30' } },
@@ -307,15 +318,15 @@ test('ui-presence suppression: skips desktop toast whenever panel is visible (ev
   // Panel visible on screen (e.g. open in right pane while user types in left Chat pane) -> suppress
   tracker.record({ visible: true, clientId: 'pane-a' }, t0);
   assert.equal(tracker.isPanelVisible(t0 + 2_000), true);
-  assert.equal(tracker.isPanelVisible(t0 + 6_500), true);
+  assert.equal(tracker.isPanelVisible(t0 + 4_500), true);
 
   // Dual-entrypoint: closing pane-b must NOT blind open pane-a
   tracker.record({ visible: true, clientId: 'pane-b' }, t0 + 1_000);
   tracker.record({ visible: false, clientId: 'pane-b' }, t0 + 1_500);
   assert.equal(tracker.isPanelVisible(t0 + 2_000), true);
 
-  // Heartbeat expired (> 6.5s) -> fail open (do not suppress)
-  assert.equal(tracker.isPanelVisible(t0 + 6_501), false);
+  // Heartbeat expired (> 4.5s) -> fail open (do not suppress)
+  assert.equal(tracker.isPanelVisible(t0 + 4_501), false);
 
   // Explicit hidden transition (tab switched / minimized / occluded / closed) -> immediately stop suppressing
   tracker.record({ visible: true, clientId: 'pane-a' }, t0 + 10_000);
@@ -426,4 +437,78 @@ test('ui-presence suppression: skips desktop toast whenever panel is visible (ev
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('panel-visibility: kept-alive hidden iframes never falsely report visible', () => {
+  // Active visible panel (global page or open aux_pane)
+  assert.equal(
+    evaluatePanelVisibility({
+      documentVisible: true,
+      width: 420,
+      height: 760,
+      ioIntersecting: true,
+      rafAlive: true,
+    }),
+    true,
+  );
+
+  // Kept-alive iframe hidden via display:none or collapsed aux_pane (0x0 viewport while documentVisible stays true)
+  assert.equal(
+    evaluatePanelVisibility({
+      documentVisible: true,
+      width: 0,
+      height: 0,
+      ioIntersecting: true,
+      rafAlive: true,
+    }),
+    false,
+  );
+
+  // Kept-alive iframe moved offscreen / clipped by parent overflow (ioIntersecting === false)
+  assert.equal(
+    evaluatePanelVisibility({
+      documentVisible: true,
+      width: 900,
+      height: 700,
+      ioIntersecting: false,
+      rafAlive: true,
+    }),
+    false,
+  );
+
+  // Chromium paused rAF on hidden/throttled OOPIF (rafAlive === false)
+  assert.equal(
+    evaluatePanelVisibility({
+      documentVisible: true,
+      width: 900,
+      height: 700,
+      ioIntersecting: true,
+      rafAlive: false,
+    }),
+    false,
+  );
+
+  // Top-level Electron window minimized or occluded by maximized app
+  assert.equal(
+    evaluatePanelVisibility({
+      documentVisible: false,
+      width: 900,
+      height: 700,
+      ioIntersecting: true,
+      rafAlive: true,
+    }),
+    false,
+  );
+
+  // Environment without IntersectionObserver still evaluates geometry + rAF cleanly
+  assert.equal(
+    evaluatePanelVisibility({
+      documentVisible: true,
+      width: 400,
+      height: 600,
+      ioIntersecting: null,
+      rafAlive: true,
+    }),
+    true,
+  );
 });

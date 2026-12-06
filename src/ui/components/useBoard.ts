@@ -166,7 +166,7 @@ export function useBoard() {
 
   const reload = useCallback(async () => {
     try {
-      const uiVisible = document.visibilityState === 'visible';
+      const uiVisible = bridge.isPanelVisible();
       applySnapshot(await bridge.rpc('bootstrap', { uiVisible, clientId: bridge.clientId }));
     } catch (e) {
       setError(e);

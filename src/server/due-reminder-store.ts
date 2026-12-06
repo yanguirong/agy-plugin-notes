@@ -250,13 +250,13 @@ export interface UiPresenceTracker {
   isPanelVisible(now?: number): boolean;
 }
 
-const UI_PRESENCE_TTL_MS = 6_500;
+const UI_PRESENCE_TTL_MS = 4_500;
 const DEFAULT_CLIENT_ID = '__default__';
 
 /**
- * In-memory tracker of whether any Notes UI panel (`global` or `aux_pane`) is currently visible.
+ * In-memory tracker of whether any Notes UI panel (`global` or `aux_pane`) is currently painted and visible.
  * Tracks per-view `clientId` heartbeats so closing one entrypoint never blinds an open sibling pane.
- * Never persisted; entries expire automatically after 6.5s so a closed or crashed panel never mutes reminders.
+ * Never persisted; entries expire automatically after 4.5s so a closed or crashed panel never mutes reminders.
  */
 export function createUiPresenceTracker(): UiPresenceTracker {
   const visibleClients = new Map<string, number>();
