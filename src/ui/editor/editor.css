@@ -656,13 +656,92 @@
 
 .neProse .ProseMirror a {
   color: var(--accent);
-  text-decoration: none;
-  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  text-underline-offset: 2px;
+  cursor: text;
+  transition:
+    color var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
+    text-decoration-color var(--dur-micro, 120ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
 }
 
 .neProse .ProseMirror a:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration-color: var(--accent);
+}
+
+.neProse.readonly .ProseMirror a,
+.neProse[data-mod-pressed='true'] .ProseMirror a {
+  cursor: pointer;
+}
+
+.neProse[data-mod-pressed='true'] .ProseMirror a:hover {
+  text-decoration-thickness: 1.5px;
+}
+
+.neLinkTip {
+  position: fixed;
+  z-index: 320;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 0.5px solid var(--border-2);
+  background: var(--pop);
+  color: var(--label-2);
+  font-size: 11.5px;
+  line-height: 1.35;
+  box-shadow: var(--shadow-pop);
+  pointer-events: none;
+  animation: neLinkTipIn var(--dur-micro, 120ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.neLinkTip[data-placement='top'] {
+  transform: translateY(-100%);
+}
+
+.neLinkTip[data-ready='true'] {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-2));
+  color: var(--label-1);
+}
+
+.neLinkTipIcon {
+  flex: none;
+  color: var(--label-3);
+}
+
+.neLinkTip[data-ready='true'] .neLinkTipIcon {
+  color: var(--accent);
+}
+
+.neLinkTipUrl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--label-1);
+}
+
+.neLinkTipHint {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--label-1) 7%, transparent);
+  color: var(--label-3);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.neLinkTip[data-ready='true'] .neLinkTipHint {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+@keyframes neLinkTipIn {
+  from {
+    opacity: 0;
+  }
 }
 
 .neProse .ProseMirror table {
@@ -2175,7 +2254,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .neImageLoading,
-  .nePendingDot {
+  .nePendingDot,
+  .neLinkTip {
     animation: none !important;
   }
   .neOverlay,

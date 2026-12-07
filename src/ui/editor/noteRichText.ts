@@ -197,9 +197,57 @@ export const noteLowlight = Object.assign(rawLowlight, {
   registered: (name: string) => isHighlightable(name),
 });
 
-export function noteLinkExtension(readonly: boolean): AnyExtension {
+export function isMacPlatform(platform?: string): boolean {
+  const p = platform ?? (typeof navigator !== 'undefined' ? navigator.platform || navigator.userAgent : '');
+  return /mac|iphone|ipad|ipod/iu.test(p);
+}
+
+/**
+ * Validates an external link URL before handing it to the host (`app.openLink`) or `window.open`.
+ * Allows only credential-free `http:` and `https:` URLs to block `javascript:`, `data:`, `file:`, etc.
+ */
+export function sanitizeExternalUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    if ((u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password && u.hostname) {
+      return u.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export type ResolvedLinkTarget =
+  | { kind: 'external'; url: string }
+  | { kind: 'file'; ref: string };
+
+/** Resolves an `<a href>` target into a safe action (external HTTP(S) link or local `notes-file:` attachment). */
+export function resolveEditorLinkTarget(rawHref: string | null | undefined): ResolvedLinkTarget | null {
+  const trimmed = (rawHref ?? '').trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase().startsWith('notes-file:')) {
+    return { kind: 'file', ref: trimmed };
+  }
+  const url = sanitizeExternalUrl(trimmed);
+  return url ? { kind: 'external', url } : null;
+}
+
+export function isLinkOpenModifier(
+  e: { ctrlKey: boolean; metaKey: boolean; altKey?: boolean; shiftKey?: boolean },
+  isMac = isMacPlatform(),
+): boolean {
+  if (e.altKey || e.shiftKey) return false;
+  return isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+}
+
+export function noteLinkExtension(): AnyExtension {
   return Link.configure({
-    openOnClick: readonly,
+    // Click opening is handled explicitly (Ctrl/Cmd+Click in editor, plain click in readonly views)
+    // so links route through `app.openLink` inside the sandboxed MCP App iframe.
+    openOnClick: false,
     autolink: true,
     linkOnPaste: true,
     protocols: ['notes-file'],
@@ -231,7 +279,7 @@ export function buildNoteRichTextExtensions(opts?: {
     }),
     opts?.imageNode ?? NoteImage,
     opts?.fileNode ?? NoteFile,
-    noteLinkExtension(readonly),
+    noteLinkExtension(),
     TaskList,
     TaskItem.configure({ nested: true }),
     Table.configure({ resizable: false }),

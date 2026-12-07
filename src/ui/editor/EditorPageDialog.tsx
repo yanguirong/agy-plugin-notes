@@ -46,6 +46,7 @@ export interface NotesEditorBridge {
   saveFile(dataBase64: string, fileName: string, mimeType?: string): Promise<{ ref: string; fileName: string; displayName: string }>;
   getAsset(ref: string): Promise<{ dataUrl: string; mimeType: string; size: number } | null>;
   openFile(ref: string, displayName?: string): Promise<void>;
+  openExternal?(url: string): Promise<void> | void;
   hostCapabilities?: { message?: boolean; updateModelContext?: boolean };
   attachContext?(markdown: string): Promise<void>;
   sendToChat?(prompt: string): Promise<void>;

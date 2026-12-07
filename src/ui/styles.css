@@ -997,17 +997,39 @@ select.field option {
   transition: opacity var(--dur-micro) var(--ease-snappy), transform var(--dur-micro) var(--ease-snappy);
 }
 
+.shortcutsPopover {
+  width: max-content;
+  max-width: calc(100vw - 24px);
+}
+
 .shortcuts {
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 7px 18px;
+  gap: 8px 18px;
   align-items: center;
   font-size: 12.5px;
   color: var(--label-2);
 }
 
-.shortcuts kbd {
+.shortcutLabel {
+  white-space: nowrap;
+}
+
+.shortcutKeys {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
   justify-self: end;
+  white-space: nowrap;
+}
+
+.shortcutSep {
+  font-size: 11px;
+  color: var(--label-3);
+}
+
+.shortcuts kbd {
   padding: 1px 6px;
   border-radius: 6px;
   border: 1px solid var(--border-2);

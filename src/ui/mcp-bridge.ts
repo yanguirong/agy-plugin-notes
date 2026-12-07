@@ -1,5 +1,6 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import { PLUGIN_DISPLAY_NAME, PLUGIN_VERSION } from '../shared/constants';
+import { sanitizeExternalUrl } from './editor/noteRichText';
 import { createPanelVisibilityMonitor } from './components/panel-visibility';
 
 export interface LaunchArgs {
@@ -322,15 +323,7 @@ class NotesBridge {
   }
 
   async openExternal(rawUrl: string) {
-    let safeUrl = '';
-    try {
-      const u = new URL(rawUrl);
-      if (u.protocol === 'https:' && !u.username && !u.password) {
-        safeUrl = u.toString();
-      }
-    } catch {
-      return;
-    }
+    const safeUrl = sanitizeExternalUrl(rawUrl);
     if (!safeUrl) return;
     if (this.app && this.caps.openLinks) {
       try {

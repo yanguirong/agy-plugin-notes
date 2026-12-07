@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Code,
+  ExternalLink,
   FileCode2,
   Italic,
   Link2,
@@ -25,11 +26,19 @@ import {
   Unlink,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CustomSelect } from '../components/CustomSelect';
 import { useDismiss, usePresence } from '../components/motion';
 import { CODE_LANGUAGES, toggleNoteCodeBlock } from './noteCodeBlock';
 import { buildMediaExtensions, type MediaAssetBridge } from './NoteMediaViews';
-import { buildNoteRichTextExtensions, getEditorMarkdown } from './noteRichText';
+import {
+  buildNoteRichTextExtensions,
+  getEditorMarkdown,
+  isLinkOpenModifier,
+  isMacPlatform,
+  resolveEditorLinkTarget,
+  type ResolvedLinkTarget,
+} from './noteRichText';
 
 export interface NoteEditorBridge extends MediaAssetBridge {
   saveImage(dataBase64: string, mimeType: string): Promise<{ ref: string; fileName: string; dataUrl: string }>;
@@ -59,6 +68,19 @@ function readFileAsBase64(file: File): Promise<string> {
     };
     reader.readAsDataURL(file);
   });
+}
+
+function formatLinkTipUrl(target: ResolvedLinkTarget): string {
+  if (target.kind === 'file') return '本地附件';
+  return target.url.replace(/^https?:\/\//iu, '').replace(/\/$/u, '');
+}
+
+interface LinkHoverTip {
+  label: string;
+  top: number;
+  left: number;
+  maxWidth: number;
+  placement: 'top' | 'bottom';
 }
 
 function normalizeLinkUrl(raw: string): string {
@@ -130,6 +152,13 @@ export function NoteEditor({
   const [compactToolbar, setCompactToolbar] = useState<boolean>(() =>
     typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 480px)').matches),
   );
+  const [modPressed, setModPressed] = useState(false);
+  const [hoverTip, setHoverTip] = useState<LinkHoverTip | null>(null);
+  const isMac = useMemo(() => isMacPlatform(), []);
+  const modPressedRef = useRef(false);
+  modPressedRef.current = modPressed;
+  const hoverAnchorRef = useRef<HTMLAnchorElement | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -174,6 +203,128 @@ export function NoteEditor({
     });
   }, []);
 
+  const clearHoverTip = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    hoverAnchorRef.current = null;
+    setHoverTip(null);
+  }, []);
+
+  useEffect(() => {
+    const modKey = isMac ? 'Meta' : 'Control';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === modKey && !e.altKey && !e.shiftKey) setModPressed(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === modKey) setModPressed(false);
+    };
+    const onBlur = () => {
+      setModPressed(false);
+      clearHoverTip();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      clearHoverTip();
+    };
+  }, [isMac, clearHoverTip]);
+
+  const computeLinkTip = useCallback((anchor: HTMLAnchorElement, target: ResolvedLinkTarget): LinkHoverTip => {
+    const rect = anchor.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pad = 12;
+    const cap = Math.min(340, Math.max(160, vw - pad * 2));
+    const left = Math.min(Math.max(pad, rect.left), Math.max(pad, vw - cap - pad));
+    const placeBottom = rect.bottom + 38 <= vh;
+    return {
+      label: formatLinkTipUrl(target),
+      left,
+      top: placeBottom ? rect.bottom + 6 : Math.max(pad, rect.top - 6),
+      maxWidth: Math.min(cap, Math.max(120, vw - left - pad)),
+      placement: placeBottom ? 'bottom' : 'top',
+    };
+  }, []);
+
+  const handleProseMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const anchor = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a[href]');
+      if (!anchor || e.button !== 0 || !isLinkOpenModifier(e, isMac)) return;
+      if (resolveEditorLinkTarget(anchor.getAttribute('href'))) {
+        // Keep caret/selection undisturbed when Ctrl/Cmd+clicking a link.
+        e.preventDefault();
+      }
+    },
+    [isMac],
+  );
+
+  const handleProseClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const anchor = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a[href]');
+      if (!anchor) return;
+      // Block native <a> navigation inside the editable surface (avoids sandbox popup failure / double-open).
+      e.preventDefault();
+      if (e.button !== 0 || !isLinkOpenModifier(e, isMac)) return;
+      const target = resolveEditorLinkTarget(anchor.getAttribute('href'));
+      if (!target) return;
+      e.stopPropagation();
+      setModPressed(false);
+      clearHoverTip();
+      if (target.kind === 'file') {
+        void bridgeRef.current.openFile(target.ref, (anchor.textContent ?? '').trim() || undefined);
+      } else {
+        void bridgeRef.current.openExternal?.(target.url);
+      }
+    },
+    [isMac, clearHoverTip],
+  );
+
+  const handleProseMouseOver = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const anchor = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a[href]');
+      if (!anchor) return;
+      if (hoverAnchorRef.current === anchor) return;
+      const target = resolveEditorLinkTarget(anchor.getAttribute('href'));
+      if (!target) {
+        clearHoverTip();
+        return;
+      }
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+      }
+      hoverAnchorRef.current = anchor;
+      if (modPressedRef.current) {
+        setHoverTip(computeLinkTip(anchor, target));
+      } else {
+        hoverTimerRef.current = window.setTimeout(() => {
+          hoverTimerRef.current = null;
+          if (hoverAnchorRef.current === anchor) {
+            setHoverTip(computeLinkTip(anchor, target));
+          }
+        }, 120);
+      }
+    },
+    [clearHoverTip, computeLinkTip],
+  );
+
+  const handleProseMouseOut = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const anchor = hoverAnchorRef.current;
+      if (!anchor) return;
+      const nextAnchor = (e.relatedTarget as HTMLElement | null)?.closest<HTMLAnchorElement>('a[href]');
+      if (nextAnchor === anchor) return;
+      clearHoverTip();
+    },
+    [clearHoverTip],
+  );
+
   const editor = useEditor({
     extensions,
     content: initialMarkdown,
@@ -186,6 +337,7 @@ export function NoteEditor({
     },
     onUpdate({ editor: ed, transaction }) {
       if (!transaction.docChanged) return;
+      clearHoverTip();
       onChangeRef.current(getEditorMarkdown(ed));
       setTick((n) => n + 1);
     },
@@ -1075,11 +1227,35 @@ export function NoteEditor({
         </button>
       </div>
 
-      <div className="neEditorScroll">
-        <div className="neProse">
+      <div className="neEditorScroll" onScroll={clearHoverTip}>
+        <div
+          className="neProse"
+          data-mod-pressed={modPressed ? 'true' : undefined}
+          onMouseDown={handleProseMouseDown}
+          onClick={handleProseClick}
+          onMouseOver={handleProseMouseOver}
+          onMouseOut={handleProseMouseOut}
+        >
           <EditorContent editor={editor} />
         </div>
       </div>
+
+      {hoverTip && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="neLinkTip"
+              role="tooltip"
+              data-placement={hoverTip.placement}
+              data-ready={modPressed ? 'true' : undefined}
+              style={{ top: hoverTip.top, left: hoverTip.left, maxWidth: hoverTip.maxWidth }}
+            >
+              <ExternalLink size={11} className="neLinkTipIcon" aria-hidden="true" />
+              <span className="neLinkTipUrl">{hoverTip.label}</span>
+              <span className="neLinkTipHint">{isMac ? '⌘+点击' : 'Ctrl+点击'}</span>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

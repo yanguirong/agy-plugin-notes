@@ -80,13 +80,14 @@ const VIEW_TABS: ReadonlyArray<{ id: View; label: string; Icon: typeof LayoutGri
   { id: 'calendar', label: '日历', Icon: Calendar },
 ];
 
-const SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ['全局搜索（便签板）', 'Ctrl+K / /'],
-  ['保存（不关闭）', 'Ctrl+S'],
-  ['保存并关闭', 'Ctrl+Enter'],
-  ['编辑停顿 ~1 秒', '自动保存'],
-  ['插入/编辑链接（编辑）', 'Ctrl+K'],
-  ['关闭浮层', 'Esc'],
+const SHORTCUTS: ReadonlyArray<[string, ReadonlyArray<string>]> = [
+  ['全局搜索（便签板）', ['Ctrl+K', '/']],
+  ['保存（不关闭）', ['Ctrl+S']],
+  ['保存并关闭', ['Ctrl+Enter']],
+  ['编辑停顿 ~1 秒', ['自动保存']],
+  ['插入/编辑链接（编辑）', ['Ctrl+K']],
+  ['打开链接（编辑）', ['Ctrl+左键']],
+  ['关闭浮层', ['Esc']],
 ];
 
 function DeleteConfirm({ note, onCancel, onConfirm }: { note: NoteRecord | null; onCancel(): void; onConfirm(): void }) {
@@ -580,6 +581,7 @@ export default function App() {
       async openFile(ref, displayName) {
         await bridge.rpc('open_file', { ref, displayName });
       },
+      openExternal: (url) => bridge.openExternal(url),
       hostCapabilities: { message: bridge.caps.message, updateModelContext: bridge.caps.updateModelContext },
       attachContext: bridge.caps.updateModelContext ? (md) => bridge.attachContext(md) : undefined,
       sendToChat: bridge.caps.message ? (prompt) => bridge.sendToChat(prompt) : undefined,
@@ -695,12 +697,19 @@ export default function App() {
               <HelpCircle size={15} />
             </button>
             {helpPresence.mounted ? (
-              <div className="popover" data-state={helpPresence.state} role="dialog" aria-label="快捷键">
+              <div className="popover shortcutsPopover" data-state={helpPresence.state} role="dialog" aria-label="快捷键">
                 <div className="shortcuts">
-                  {SHORTCUTS.map(([label, key]) => (
+                  {SHORTCUTS.map(([label, keys]) => (
                     <div key={label} style={{ display: 'contents' }}>
-                      <span>{label}</span>
-                      <kbd>{key}</kbd>
+                      <span className="shortcutLabel">{label}</span>
+                      <span className="shortcutKeys">
+                        {keys.map((k, idx) => (
+                          <span key={k} style={{ display: 'contents' }}>
+                            {idx > 0 ? <span className="shortcutSep">或</span> : null}
+                            <kbd>{k}</kbd>
+                          </span>
+                        ))}
+                      </span>
                     </div>
                   ))}
                 </div>
