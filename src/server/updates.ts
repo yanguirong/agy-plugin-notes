@@ -1,14 +1,31 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PLUGIN_DISPLAY_NAME, PLUGIN_NAME, PLUGIN_VERSION } from '../shared/constants';
-import type { UpdateCheckStatus, UpdateNotice } from '../shared/types';
-import { readJsonSafe, writeJsonAtomic } from './data-dir';
+import type { UpdateCheckStatus, UpdateInstallState, UpdateNotice } from '../shared/types';
+import { getFileMtimeMs, readJsonSafe, writeJsonAtomic } from './data-dir';
 
 export const DEFAULT_GITHUB_URL = 'https://github.com/yanguirong/agy-plugin-notes';
 export const DEFAULT_UPDATE_CHECK_TTL_MS = 12 * 60 * 60 * 1000;
+export const DEFAULT_BOOT_UPDATE_MIN_AGE_MS = 60 * 60 * 1000;
 const RATE_LIMIT_RETRY_MS = 3_600_000;
 const MAX_RELEASE_JSON_BYTES = 1024 * 1024;
 const MAX_NOTES_CHARS = 12_000;
+
+export function computeUpdateSignature(
+  notice: UpdateNotice,
+  install: UpdateInstallState,
+): string {
+  return [
+    notice.status,
+    notice.version,
+    notice.dismissedVersion,
+    notice.checkedAtMs,
+    notice.canInstall ? '1' : '0',
+    install.status,
+    install.version ?? '',
+    install.error ?? '',
+  ].join('|');
+}
 
 export interface PluginManifestInfo {
   name: string;
@@ -47,6 +64,7 @@ interface PersistedLatest {
 
 interface PersistedCheckState {
   checkedAtMs: number;
+  rateLimitedUntilMs: number;
   dismissedVersion: string;
   latest: PersistedLatest | null;
 }
@@ -268,6 +286,7 @@ export interface UpdateCheckStore {
     currentVersion: string;
     force?: boolean;
     autoEnabled?: boolean;
+    onBoot?: boolean;
   }): Promise<UpdateNotice>;
 }
 
@@ -277,17 +296,21 @@ export function createUpdateCheckStore(
     githubUrl?: string;
     now?: () => number;
     ttlMs?: number;
+    bootMinAgeMs?: number;
     check?: (opts: { currentVersion: string; githubUrl: string }) => Promise<UpdateCheckOutcome>;
   } = {},
 ): UpdateCheckStore {
   const githubUrl = options.githubUrl ?? DEFAULT_GITHUB_URL;
   const now = options.now ?? (() => Date.now());
   const ttlMs = options.ttlMs ?? DEFAULT_UPDATE_CHECK_TTL_MS;
+  const bootMinAgeMs = Math.min(ttlMs, options.bootMinAgeMs ?? DEFAULT_BOOT_UPDATE_MIN_AGE_MS);
   const check =
     options.check ??
     ((opts: { currentVersion: string; githubUrl: string }) => checkForUpdates(opts));
   const filePath = path.join(dataDir, 'update-check.json');
   let queue: Promise<unknown> = Promise.resolve();
+  let cachedState: PersistedCheckState | null = null;
+  let cachedMtime = -1;
 
   function enqueue<T>(fn: () => Promise<T>): Promise<T> {
     const next = queue.then(fn, fn);
@@ -295,10 +318,31 @@ export function createUpdateCheckStore(
     return next;
   }
 
+  function cloneState(state: PersistedCheckState): PersistedCheckState {
+    return {
+      checkedAtMs: state.checkedAtMs,
+      rateLimitedUntilMs: state.rateLimitedUntilMs,
+      dismissedVersion: state.dismissedVersion,
+      latest: state.latest ? { ...state.latest } : null,
+    };
+  }
+
   async function load(): Promise<PersistedCheckState> {
-    const parsed = await readJsonSafe<any>(filePath, null);
+    const mtime = await getFileMtimeMs(filePath);
+    if (cachedState && mtime === cachedMtime) {
+      return cloneState(cachedState);
+    }
+    const parsed = mtime > 0 ? await readJsonSafe<any>(filePath, null) : null;
     if (!parsed || typeof parsed !== 'object') {
-      return { checkedAtMs: 0, dismissedVersion: '', latest: null };
+      const empty: PersistedCheckState = {
+        checkedAtMs: 0,
+        rateLimitedUntilMs: 0,
+        dismissedVersion: '',
+        latest: null,
+      };
+      cachedState = empty;
+      cachedMtime = mtime;
+      return cloneState(empty);
     }
     const rawLatest = parsed.latest;
     const latest: PersistedLatest | null =
@@ -313,15 +357,27 @@ export function createUpdateCheckStore(
             canInstall: Boolean(rawLatest.canInstall),
           }
         : null;
-    return {
+    const next: PersistedCheckState = {
       checkedAtMs: Number.isFinite(parsed.checkedAtMs) ? Number(parsed.checkedAtMs) : 0,
+      rateLimitedUntilMs: Number.isFinite(parsed.rateLimitedUntilMs)
+        ? Number(parsed.rateLimitedUntilMs)
+        : 0,
       dismissedVersion: typeof parsed.dismissedVersion === 'string' ? parsed.dismissedVersion : '',
       latest,
     };
+    cachedState = next;
+    cachedMtime = mtime;
+    return cloneState(next);
   }
 
   async function save(state: PersistedCheckState): Promise<void> {
-    await writeJsonAtomic(filePath, state).catch(() => undefined);
+    const ok = await writeJsonAtomic(filePath, state)
+      .then(() => true)
+      .catch(() => false);
+    if (ok) {
+      cachedState = cloneState(state);
+      cachedMtime = await getFileMtimeMs(filePath);
+    }
   }
 
   function compactLatest(result: UpdateCheckOutcome | null | undefined): PersistedLatest | null {
@@ -387,6 +443,7 @@ export function createUpdateCheckStore(
         const nextLatest = compactLatest(result);
         if (nextLatest) {
           state.checkedAtMs = now();
+          state.rateLimitedUntilMs = 0;
           state.latest = nextLatest;
         }
         if (
@@ -414,7 +471,7 @@ export function createUpdateCheckStore(
       });
     },
 
-    autoCheck({ currentVersion, force = false, autoEnabled = true }) {
+    autoCheck({ currentVersion, force = false, autoEnabled = true, onBoot = false }) {
       return enqueue(async () => {
         const state = await load();
         if (
@@ -434,7 +491,12 @@ export function createUpdateCheckStore(
 
         const ts = now();
         const elapsed = state.checkedAtMs ? ts - state.checkedAtMs : Infinity;
-        const shouldFetch = Boolean(force || (autoEnabled && (!state.checkedAtMs || elapsed >= ttlMs)));
+        const rateLimited = state.rateLimitedUntilMs > 0 && ts < state.rateLimitedUntilMs;
+        const effectiveTtl = onBoot ? bootMinAgeMs : ttlMs;
+        const shouldFetch = Boolean(
+          force ||
+            (autoEnabled && !rateLimited && (!state.checkedAtMs || elapsed >= effectiveTtl)),
+        );
         if (!shouldFetch) {
           return formatReply(state, currentVersion, { cached: true });
         }
@@ -444,11 +506,13 @@ export function createUpdateCheckStore(
           const nextLatest = compactLatest(result);
           if (nextLatest) {
             state.checkedAtMs = ts;
+            state.rateLimitedUntilMs = 0;
             state.latest = nextLatest;
             await save(state);
             return formatReply(state, currentVersion, { cached: false });
           }
           if (result.status === 'rate-limited') {
+            state.rateLimitedUntilMs = ts + RATE_LIMIT_RETRY_MS;
             state.checkedAtMs = ts - Math.max(0, ttlMs - RATE_LIMIT_RETRY_MS);
             await save(state);
           }

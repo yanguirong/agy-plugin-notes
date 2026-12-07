@@ -2492,6 +2492,14 @@ button.chip:hover {
   flex: none;
 }
 
+.tabUpdateDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
 .segTabs button[aria-selected='true'] {
   color: var(--label-1);
   font-weight: 600;

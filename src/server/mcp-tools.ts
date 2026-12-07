@@ -49,6 +49,7 @@ import type { ProjectResolver } from './project-resolver';
 import type { TaskDispatcher } from './task-dispatch';
 import type { PluginUpdater } from './updater';
 import {
+  computeUpdateSignature,
   DEFAULT_GITHUB_URL,
   isSameMajorVersion,
   readPluginManifestInfo,
@@ -293,6 +294,7 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           Promise.resolve(webdavSync.getStatus()),
           getNoticeSnapshot(),
         ]);
+        const updateInstall = getInstallStatus();
         const body: BootstrapPayload = {
           revision: noteStore.getRevision(),
           notes: noteStore.list(),
@@ -303,7 +305,8 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           dshStatus,
           schedulerStatus: getSchedulerStatus(),
           updateNotice,
-          updateInstall: getInstallStatus(),
+          updateInstall,
+          updateSignature: computeUpdateSignature(updateNotice, updateInstall),
           dueReminders: dueReminderStore ? dueReminderStore.snapshot() : {},
           dueReminderRevision: dueReminderStore ? dueReminderStore.getRevision() : 0,
         };
@@ -321,11 +324,21 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
         const current = noteStore.getRevision();
         const dueReminders: DueReminderStateMap = dueReminderStore ? dueReminderStore.snapshot() : {};
         const dueReminderRevision = dueReminderStore ? dueReminderStore.getRevision() : 0;
+        const updateNotice = await getNoticeSnapshot();
+        const updateInstall = getInstallStatus();
+        const updateSignature = computeUpdateSignature(updateNotice, updateInstall);
+        const updateDelta =
+          typeof payload.sinceUpdateSignature === 'string' &&
+          payload.sinceUpdateSignature !== updateSignature
+            ? { updateNotice, updateInstall }
+            : {};
         if (since === current) {
           const out: PollPayload = {
             changed: false,
             revision: current,
             schedulerStatus: getSchedulerStatus(),
+            updateSignature,
+            ...updateDelta,
             dueReminders,
             dueReminderRevision,
           };
@@ -342,6 +355,8 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           settings: sanitizePublicSettings(settings),
           webdavStatus,
           schedulerStatus: getSchedulerStatus(),
+          updateSignature,
+          ...updateDelta,
           dueReminders,
           dueReminderRevision,
         };
@@ -574,9 +589,11 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
               autoEnabled: isAuto ? settings.autoCheckUpdates !== false : true,
             })
           : fallbackNotice();
+        const install = getInstallStatus();
         return {
           notice,
-          install: getInstallStatus(),
+          install,
+          updateSignature: computeUpdateSignature(notice, install),
         };
       }
 
@@ -585,7 +602,10 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
         const notice = updateCheckStore
           ? await updateCheckStore.dismiss(version, currentVersion)
           : fallbackNotice();
-        return { notice };
+        return {
+          notice,
+          updateSignature: computeUpdateSignature(notice, getInstallStatus()),
+        };
       }
 
       case 'update_install': {
@@ -606,13 +626,20 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
         }
 
         const install = await pluginUpdater.startUpdate({ expectedVersion });
-        return { install };
+        const notice = await getNoticeSnapshot();
+        return {
+          install,
+          updateSignature: computeUpdateSignature(notice, install),
+        };
       }
 
       case 'update_status': {
+        const install = getInstallStatus();
+        const notice = await getNoticeSnapshot();
         return {
-          install: getInstallStatus(),
-          notice: await getNoticeSnapshot(),
+          install,
+          notice,
+          updateSignature: computeUpdateSignature(notice, install),
         };
       }
 

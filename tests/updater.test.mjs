@@ -505,3 +505,150 @@ test('mcp-tools: update RPC actions, settings toggles, and idle/major gates', as
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('updates: onBoot check uses 1h cooldown, respects rate-limit backoff, and poll syncs background update deltas', async () => {
+  const root = makeTempDir('agy-notes-upd-poll-');
+  const pluginRoot = path.join(root, 'plugin');
+  const dataDir = path.join(root, 'data');
+  try {
+    mkdirSync(pluginRoot, { recursive: true });
+    writeFileSync(
+      path.join(pluginRoot, 'plugin.json'),
+      JSON.stringify({ name: 'agy-plugin-notes', version: '0.2.3' }),
+      'utf8',
+    );
+
+    let clock = 1_750_000_000_000;
+    let calls = 0;
+    let nextResult = {
+      status: 'current',
+      currentVersion: '0.2.3',
+      version: '0.2.3',
+      releaseUrl: 'https://github.com/yanguirong/agy-plugin-notes/releases/tag/v0.2.3',
+      notes: '',
+      canInstall: false,
+      githubUrl: 'https://github.com/yanguirong/agy-plugin-notes',
+    };
+
+    const updateCheckStore = createUpdateCheckStore(dataDir, {
+      now: () => clock,
+      ttlMs: 12 * 3600_000,
+      bootMinAgeMs: 60 * 60_000,
+      check: async () => {
+        calls += 1;
+        return nextResult;
+      },
+    });
+
+    const assetStore = createAssetStore(path.join(dataDir, 'assets'));
+    const noteStore = createNoteStore({ dataDir, assetStore });
+    await noteStore.init();
+    const webdavSync = createWebdavSync({ dataDir, noteStore });
+    const pluginUpdater = createPluginUpdater({
+      pluginRoot,
+      dataDir,
+      bootVersion: '0.2.3',
+    });
+
+    const rpc = createNotesAppRpcHandler({
+      pluginRoot,
+      pluginVersion: '0.2.3',
+      noteStore,
+      assetStore,
+      projectResolver: {
+        listProjects: async () => [],
+        resolveWorkspaceToProject: async () => ({ projectId: undefined, environmentId: undefined }),
+      },
+      taskDispatcher: { executeTask: async () => ({ ok: false, reason: 'disabled' }) },
+      webdavSync,
+      dshImporter: {
+        detect: async () => ({ available: false, dshHome: '', noteCount: 0, assetCount: 0, alreadyImportedCount: 0 }),
+        importAll: async () => ({ imported: 0, updated: 0, copiedAssets: 0, total: 0 }),
+      },
+      getSchedulerStatus: () => ({ isLeader: true, activeRunCount: 0 }),
+      updateCheckStore,
+      pluginUpdater,
+    });
+
+    // 1. Initial UI bootstrap before background scheduler finds an update
+    const boot = await rpc('bootstrap');
+    assert.equal(boot.updateNotice.status, 'idle');
+    assert.equal(typeof boot.updateSignature, 'string');
+    assert.ok(boot.updateSignature.length > 0);
+
+    // 2. First boot check runs -> records 'current'
+    const first = await updateCheckStore.autoCheck({ currentVersion: '0.2.3', onBoot: true });
+    assert.equal(first.status, 'current');
+    assert.equal(first.cached, false);
+    assert.equal(calls, 1);
+
+    // 3. Restart within 30m -> onBoot respects 1h cooldown (cache hit)
+    clock += 30 * 60_000;
+    const soonBoot = await updateCheckStore.autoCheck({ currentVersion: '0.2.3', onBoot: true });
+    assert.equal(soonBoot.cached, true);
+    assert.equal(calls, 1);
+
+    // 4. Restart 90m later (still < 12h TTL) -> onBoot fetches new release!
+    clock += 60 * 60_000;
+    nextResult = {
+      status: 'available',
+      currentVersion: '0.2.3',
+      version: '0.2.4',
+      releaseUrl: 'https://github.com/yanguirong/agy-plugin-notes/releases/tag/v0.2.4',
+      notes: '## 中文\n- 修复隐藏 iframe 提醒问题',
+      canInstall: true,
+      githubUrl: 'https://github.com/yanguirong/agy-plugin-notes',
+    };
+    const morningBoot = await updateCheckStore.autoCheck({ currentVersion: '0.2.3', onBoot: true });
+    assert.equal(morningBoot.status, 'available');
+    assert.equal(morningBoot.version, '0.2.4');
+    assert.equal(morningBoot.cached, false);
+    assert.equal(calls, 2);
+
+    // 5. UI poll (even when notes revision did NOT change!) receives the update delta immediately
+    const pollWithDelta = await rpc('poll', {
+      sinceRevision: boot.revision,
+      sinceUpdateSignature: boot.updateSignature,
+    });
+    assert.equal(pollWithDelta.changed, false);
+    assert.equal(pollWithDelta.updateNotice?.status, 'available');
+    assert.equal(pollWithDelta.updateNotice?.version, '0.2.4');
+    assert.equal(pollWithDelta.updateInstall?.status, 'idle');
+    assert.notEqual(pollWithDelta.updateSignature, boot.updateSignature);
+
+    // 6. Steady-state poll with up-to-date signature omits updateNotice/updateInstall payload
+    const pollSteady = await rpc('poll', {
+      sinceRevision: boot.revision,
+      sinceUpdateSignature: pollWithDelta.updateSignature,
+    });
+    assert.equal(pollSteady.changed, false);
+    assert.equal('updateNotice' in pollSteady, false);
+    assert.equal('updateInstall' in pollSteady, false);
+
+    // 7. Cross-view dismiss propagates on next poll
+    await rpc('update_dismiss', { version: '0.2.4' });
+    const pollAfterDismiss = await rpc('poll', {
+      sinceRevision: boot.revision,
+      sinceUpdateSignature: pollWithDelta.updateSignature,
+    });
+    assert.equal(pollAfterDismiss.updateNotice?.dismissedVersion, '0.2.4');
+
+    // 8. Rate-limit backoff blocks onBoot until 1h window passes
+    clock += 13 * 3600_000;
+    nextResult = {
+      status: 'rate-limited',
+      currentVersion: '0.2.3',
+      githubUrl: 'https://github.com/yanguirong/agy-plugin-notes',
+    };
+    const rl = await updateCheckStore.autoCheck({ currentVersion: '0.2.3', onBoot: true });
+    assert.equal(rl.checkStatus, 'rate-limited');
+    assert.equal(calls, 3);
+
+    clock += 30 * 60_000;
+    const blockedBoot = await updateCheckStore.autoCheck({ currentVersion: '0.2.3', onBoot: true });
+    assert.equal(blockedBoot.cached, true);
+    assert.equal(calls, 3);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

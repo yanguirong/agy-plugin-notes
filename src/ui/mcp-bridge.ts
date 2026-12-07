@@ -110,6 +110,10 @@ class NotesBridge {
     return this.panelVisibility.isVisible();
   }
 
+  onPanelVisibilityChange(fn: (visible: boolean) => void): () => void {
+    return this.panelVisibility.subscribe(fn);
+  }
+
   connect(): Promise<void> {
     this.readyPromise ??= this.doConnect();
     return this.readyPromise;
@@ -220,7 +224,11 @@ class NotesBridge {
   }
 
   /** Visibility-aware revision poll; pauses interval while hidden/occluded and reports live painted visibility. */
-  startPolling(getRevision: () => number, onResult: (r: any) => void): () => void {
+  startPolling(
+    getRevision: () => number,
+    onResult: (r: any) => void,
+    getUpdateSignature?: () => string,
+  ): () => void {
     let timer = 0;
     let busy = false;
     let stopped = false;
@@ -238,6 +246,7 @@ class NotesBridge {
         onResult(
           await this.rpc('poll', {
             sinceRevision: getRevision(),
+            ...(getUpdateSignature ? { sinceUpdateSignature: getUpdateSignature() } : {}),
             uiVisible,
             clientId: this.clientId,
           }),

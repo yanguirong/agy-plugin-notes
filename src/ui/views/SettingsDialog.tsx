@@ -34,6 +34,7 @@ import { HOST_DEFAULT_MODEL_LABEL } from '../components/tokens';
 import {
   INSTALL_PROGRESS_LABELS,
   compareSemver,
+  hasPendingUpdateNotice,
   isInstallInFlight,
   isValidHttpsUrl,
   renderReleaseNotesMarkdown,
@@ -219,6 +220,8 @@ export function SettingsDialog({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, dirtyConfirmOpen, onClose]);
 
+  const aboutHasUpdate = hasPendingUpdateNotice(updateNotice);
+
   useLayoutEffect(() => {
     const wrap = segTabsRef.current;
     const btn =
@@ -233,7 +236,7 @@ export function SettingsDialog({
     const ro = new ResizeObserver(update);
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [tab, mounted, generalDirty, webdavDirty]);
+  }, [tab, mounted, generalDirty, webdavDirty, aboutHasUpdate]);
 
   if (!mounted) return null;
 
@@ -534,9 +537,13 @@ export function SettingsDialog({
                 type="button"
                 role="tab"
                 aria-selected={tab === 'about'}
+                title={aboutHasUpdate ? `发现新版本 v${updateNotice?.version}` : undefined}
                 onClick={() => switchTab('about')}
               >
                 关于
+                {aboutHasUpdate ? (
+                  <span className="tabUpdateDot" aria-label="有可用更新" />
+                ) : null}
               </button>
             </div>
             <div className="spacer" />
@@ -1056,8 +1063,8 @@ export function SettingsDialog({
                     <span>启动时自动检查更新</span>
                     <span
                       className="infoTip"
-                      title="每 12 小时自动检查一次 GitHub Releases 新版本"
-                      aria-label="每 12 小时自动检查一次 GitHub Releases 新版本"
+                      title="启动时（距上次检查超过 1 小时）或每 12 小时自动检查一次 GitHub Releases 新版本"
+                      aria-label="启动时（距上次检查超过 1 小时）或每 12 小时自动检查一次 GitHub Releases 新版本"
                     >
                       <Info size={13} aria-hidden="true" />
                     </span>
