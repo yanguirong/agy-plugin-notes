@@ -17,6 +17,7 @@ const STANDBY_CHECK_MS = 30_000;
 const RUN_POLL_MS = 3_000;
 const WEBDAV_CHECK_MS = 60_000;
 const UPDATE_CHECK_MS = 60 * 60 * 1000;
+const UPDATE_BOOT_RETRY_MS = 60_000;
 const IDLE_SETTLE_GRACE_MS = 2_000;
 
 export interface SchedulerLockRecord {
@@ -66,7 +67,7 @@ export interface BackgroundSchedulerDeps {
   scheduleMath: ScheduleMathLike;
   lsClient?: LsClient | null;
   webdavSync?: WebdavForSchedulerLike | null;
-  updateTickFn?: (() => Promise<void>) | null;
+  updateTickFn?: ((opts?: { onBoot?: boolean }) => Promise<boolean | void>) | null;
   dueReminderTickFn?: ((now: number) => Promise<void>) | null;
   getNextDueReminderAt?: ((now: number) => Promise<number | null>) | null;
   isPidAliveFn?: (pid: number) => boolean;
@@ -437,16 +438,29 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
     if (updateTickFn) {
       updateTimer = setInterval(() => {
         if (!stopped && isLeader) {
-          void updateTickFn().catch(() => {});
+          void updateTickFn({ onBoot: false }).catch(() => {});
         }
       }, UPDATE_CHECK_MS);
       updateTimer.unref?.();
 
+      const runBootUpdate = (canRetry: boolean) => {
+        if (stopped || !isLeader) return;
+        void updateTickFn({ onBoot: true })
+          .then((ok) => {
+            if (ok === false && canRetry && !stopped && isLeader) {
+              updateBootTimer = setTimeout(() => {
+                updateBootTimer = null;
+                runBootUpdate(false);
+              }, UPDATE_BOOT_RETRY_MS);
+              updateBootTimer.unref?.();
+            }
+          })
+          .catch(() => {});
+      };
+
       updateBootTimer = setTimeout(() => {
         updateBootTimer = null;
-        if (!stopped && isLeader) {
-          void updateTickFn().catch(() => {});
-        }
+        runBootUpdate(true);
       }, 15_000);
       updateBootTimer.unref?.();
     }

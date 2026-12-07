@@ -9,7 +9,6 @@ import {
   PROJECT_FILTER_ALL,
   PROJECT_FILTER_NONE,
   buildProjectFilterOptions,
-  matchesProjectFilter,
   resolveDefaultTaskWorkspace,
   resolveWorkspaceFilterInput,
 } from '../shared/project-filter';
@@ -34,12 +33,23 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import logoUrl from '../../assets/logo.svg';
 import { copyTextToClipboard, resolveNoteCopyText } from './components/clipboard';
 import { DueReminderBanner } from './components/DueReminderBanner';
-import { fmtSnoozeTime, folderNameOf, matchesQuery } from './components/format';
+import { fmtSnoozeTime, folderNameOf } from './components/format';
 import { prefersReducedMotion, useCountBump, useDialogFocus, useDismiss, useNow, usePresence } from './components/motion';
 import { COLOR_META } from './components/tokens';
 import { UpdateBanner } from './components/UpdateBanner';
 import { hasPendingUpdateNotice } from './components/updateFormat';
 import { errorText, useBoard } from './components/useBoard';
+import {
+  clearViewFilter,
+  createInitialViewFilters,
+  filterAndSortNotesForView,
+  isViewFiltered,
+  patchViewFilter,
+  resolveLaunchTargetView,
+  toggleViewColor,
+  type BoardView,
+  type ViewFilterMap,
+} from './components/view-filters';
 import { EditorPageDialog, type NotesEditorBridge } from './editor/EditorPageDialog';
 import { bridge } from './mcp-bridge';
 import { CalendarView } from './views/CalendarView';
@@ -47,7 +57,7 @@ import { KanbanView, type KanbanHandlers } from './views/KanbanView';
 import { PaperWallView } from './views/PaperWallView';
 import { SettingsDialog } from './views/SettingsDialog';
 
-type View = 'wall' | 'kanban' | 'calendar';
+type View = BoardView;
 
 interface EditorState {
   open: boolean;
@@ -70,17 +80,15 @@ const VIEW_TABS: ReadonlyArray<{ id: View; label: string; Icon: typeof LayoutGri
   { id: 'calendar', label: '日历', Icon: Calendar },
 ];
 
-const SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ['全局搜索（便签板）', 'Ctrl+K / /'],
-  ['保存（不关闭）', 'Ctrl+S'],
-  ['保存并关闭', 'Ctrl+Enter'],
-  ['编辑停顿 ~1 秒', '自动保存'],
-  ['插入/编辑链接（编辑）', 'Ctrl+K'],
-  ['关闭浮层', 'Esc'],
+const SHORTCUTS: ReadonlyArray<[string, ReadonlyArray<string>]> = [
+  ['全局搜索（便签板）', ['Ctrl+K', '/']],
+  ['保存（不关闭）', ['Ctrl+S']],
+  ['保存并关闭', ['Ctrl+Enter']],
+  ['编辑停顿 ~1 秒', ['自动保存']],
+  ['插入/编辑链接（编辑）', ['Ctrl+K']],
+  ['打开链接（编辑）', ['Ctrl+左键']],
+  ['关闭浮层', ['Esc']],
 ];
-
-const sortNotes = (list: NoteRecord[]) =>
-  [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
 
 function DeleteConfirm({ note, onCancel, onConfirm }: { note: NoteRecord | null; onCancel(): void; onConfirm(): void }) {
   const { mounted, state } = usePresence(Boolean(note), 180);
@@ -158,9 +166,11 @@ export default function App() {
   const kanbanLayerRef = useRef<HTMLDivElement | null>(null);
   const calLayerRef = useRef<HTMLDivElement | null>(null);
   const viewAnimRef = useRef<Animation | null>(null);
-  const [query, setQuery] = useState('');
-  const [colors, setColors] = useState<NoteColor[]>([]);
-  const [projectFilter, setProjectFilter] = useState<string>(PROJECT_FILTER_ALL);
+  const [viewFilters, setViewFilters] = useState<ViewFilterMap>(() => createInitialViewFilters());
+  const currentFilter = viewFilters[view];
+  const { query, colors, projectFilter } = currentFilter;
+  const viewRef = useRef<View>(view);
+  viewRef.current = view;
   const [projectOpen, setProjectOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -173,7 +183,7 @@ export default function App() {
   const [deleteTarget, setDeleteTarget] = useState<NoteRecord | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err'; key: number } | null>(null);
   const [pendingNoteId, setPendingNoteId] = useState<string | null>(null);
-  const [pendingWorkspace, setPendingWorkspace] = useState<string | null>(null);
+  const [pendingWorkspace, setPendingWorkspace] = useState<{ view: View; workspace: string } | null>(null);
   const [editor, setEditor] = useState<EditorState>({ open: false, mode: 'create', note: null });
 
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -194,14 +204,28 @@ export default function App() {
 
   const switchView = useCallback(
     (next: View) => {
-      if (next === view) return;
-      const curIdx = VIEW_TABS.findIndex((t) => t.id === view);
+      if (next === viewRef.current) return;
+      const curIdx = VIEW_TABS.findIndex((t) => t.id === viewRef.current);
       const nextIdx = VIEW_TABS.findIndex((t) => t.id === next);
+      setProjectOpen(false);
       setViewDir(nextIdx > curIdx ? 'forward' : 'backward');
       setVisited((v) => (v[next] ? v : { ...v, [next]: true }));
       setView(next);
     },
-    [view],
+    [],
+  );
+
+  const setQuery = useCallback(
+    (next: string) => setViewFilters((prev) => patchViewFilter(prev, viewRef.current, { query: next })),
+    [],
+  );
+  const setColors = useCallback(
+    (next: NoteColor[]) => setViewFilters((prev) => patchViewFilter(prev, viewRef.current, { colors: next })),
+    [],
+  );
+  const setProjectFilter = useCallback(
+    (next: string) => setViewFilters((prev) => patchViewFilter(prev, viewRef.current, { projectFilter: next })),
+    [],
   );
 
   useLayoutEffect(() => {
@@ -291,6 +315,11 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [state.notes, state.dueReminders, state.settings.dueReminder, reminderNow]);
 
+  const allProjectOptions = useMemo(
+    () => buildProjectFilterOptions(state.projects, state.notes).options,
+    [state.projects, state.notes],
+  );
+
   const projectFilterData = useMemo(
     () =>
       buildProjectFilterOptions(
@@ -329,19 +358,24 @@ export default function App() {
   // Sync host launch arguments (`open_notes_board` or `?view=...`).
   useEffect(() => {
     return bridge.onLaunch((args) => {
-      if (args.view) switchView(args.view);
-      else if (args.lane) switchView('kanban');
-      if (typeof args.search === 'string') setQuery(args.search);
-      if (typeof args.workspace === 'string') setPendingWorkspace(args.workspace);
+      const targetView = resolveLaunchTargetView(viewRef.current, args);
+      if (targetView !== viewRef.current) switchView(targetView);
+      if (typeof args.search === 'string') {
+        setViewFilters((prev) => patchViewFilter(prev, targetView, { query: args.search! }));
+      }
+      if (typeof args.workspace === 'string') {
+        setPendingWorkspace({ view: targetView, workspace: args.workspace });
+      }
       if (args.noteId) setPendingNoteId(args.noteId);
     });
   }, [switchView]);
 
   useEffect(() => {
-    if (pendingWorkspace === null || state.loading) return;
-    setProjectFilter(resolveWorkspaceFilterInput(pendingWorkspace, projectFilterData.options));
+    if (!pendingWorkspace || state.loading) return;
+    const resolved = resolveWorkspaceFilterInput(pendingWorkspace.workspace, allProjectOptions);
+    setViewFilters((prev) => patchViewFilter(prev, pendingWorkspace.view, { projectFilter: resolved }));
     setPendingWorkspace(null);
-  }, [pendingWorkspace, state.loading, projectFilterData.options]);
+  }, [pendingWorkspace, state.loading, allProjectOptions]);
 
   useEffect(() => {
     if (!pendingNoteId || state.loading) return;
@@ -372,14 +406,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [editor.open, settingsOpen, deleteTarget]);
 
-  const filteredNotes = useMemo(() => {
-    const list = state.notes.filter((n) => {
-      if (colors.length && !colors.includes(n.color)) return false;
-      if (!matchesProjectFilter(n, projectFilter, projectFilterData.options)) return false;
-      return matchesQuery(n.title, n.text, query);
-    });
-    return sortNotes(list);
-  }, [state.notes, colors, projectFilter, projectFilterData.options, query]);
+  const wallFilteredNotes = useMemo(
+    () => filterAndSortNotesForView(state.notes, viewFilters.wall, allProjectOptions, (n) => !n.lane),
+    [state.notes, viewFilters.wall, allProjectOptions],
+  );
+  const kanbanFilteredNotes = useMemo(
+    () => filterAndSortNotesForView(state.notes, viewFilters.kanban, allProjectOptions, (n) => Boolean(n.lane)),
+    [state.notes, viewFilters.kanban, allProjectOptions],
+  );
+  const calendarFilteredNotes = useMemo(
+    () => filterAndSortNotesForView(state.notes, viewFilters.calendar, allProjectOptions),
+    [state.notes, viewFilters.calendar, allProjectOptions],
+  );
 
   const activeTotal = useMemo(() => state.notes.filter((n) => !n.archived).length, [state.notes]);
   const allActiveWallCount = useMemo(
@@ -400,12 +438,10 @@ export default function App() {
   const headerCountTitle =
     view === 'wall' ? '活跃便签数' : view === 'kanban' ? '活跃任务数' : '活跃条目数';
   const activeBump = useCountBump(headerCount);
-  const activeNotes = useMemo(() => filteredNotes.filter((n) => !n.archived), [filteredNotes]);
-  const archivedNotes = useMemo(() => filteredNotes.filter((n) => n.archived), [filteredNotes]);
-  const wallNotes = useMemo(() => activeNotes.filter((n) => !n.lane), [activeNotes]);
-  const wallArchivedNotes = useMemo(() => archivedNotes.filter((n) => !n.lane), [archivedNotes]);
-  const taskNotes = useMemo(() => activeNotes.filter((n) => Boolean(n.lane)), [activeNotes]);
-  const taskArchivedNotes = useMemo(() => archivedNotes.filter((n) => Boolean(n.lane)), [archivedNotes]);
+  const wallNotes = useMemo(() => wallFilteredNotes.filter((n) => !n.archived), [wallFilteredNotes]);
+  const wallArchivedNotes = useMemo(() => wallFilteredNotes.filter((n) => n.archived), [wallFilteredNotes]);
+  const taskNotes = useMemo(() => kanbanFilteredNotes.filter((n) => !n.archived), [kanbanFilteredNotes]);
+  const taskArchivedNotes = useMemo(() => kanbanFilteredNotes.filter((n) => n.archived), [kanbanFilteredNotes]);
   const dueReminderItems = useMemo(
     () =>
       collectDueReminderItems(
@@ -545,6 +581,7 @@ export default function App() {
       async openFile(ref, displayName) {
         await bridge.rpc('open_file', { ref, displayName });
       },
+      openExternal: (url) => bridge.openExternal(url),
       hostCapabilities: { message: bridge.caps.message, updateModelContext: bridge.caps.updateModelContext },
       attachContext: bridge.caps.updateModelContext ? (md) => bridge.attachContext(md) : undefined,
       sendToChat: bridge.caps.message ? (prompt) => bridge.sendToChat(prompt) : undefined,
@@ -591,18 +628,21 @@ export default function App() {
     }
   }, [api, reloading]);
 
-  const toggleColor = (c: NoteColor) => {
-    setColors((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]));
-  };
+  const toggleColor = useCallback((c: NoteColor) => {
+    setViewFilters((prev) => toggleViewColor(prev, viewRef.current, c));
+  }, []);
 
-  const clearAllFilters = useCallback(() => {
-    setQuery('');
-    setColors([]);
-    setProjectFilter(PROJECT_FILTER_ALL);
+  const clearWallFilters = useCallback(() => {
+    setViewFilters((prev) => clearViewFilter(prev, 'wall'));
+  }, []);
+
+  const clearKanbanFilters = useCallback(() => {
+    setViewFilters((prev) => clearViewFilter(prev, 'kanban'));
   }, []);
 
   const tabIndex = Math.max(0, VIEW_TABS.findIndex((t) => t.id === view));
-  const isFiltered = query.trim().length > 0 || colors.length > 0 || Boolean(projectFilter);
+  const isWallFiltered = isViewFiltered(viewFilters.wall);
+  const isKanbanFiltered = isViewFiltered(viewFilters.kanban);
   const showUnboundOption =
     projectFilterData.unboundCount > 0 || hasAnyUnbound || projectFilter === PROJECT_FILTER_NONE;
   const displayToast = toast ?? lastToastRef.current;
@@ -657,12 +697,19 @@ export default function App() {
               <HelpCircle size={15} />
             </button>
             {helpPresence.mounted ? (
-              <div className="popover" data-state={helpPresence.state} role="dialog" aria-label="快捷键">
+              <div className="popover shortcutsPopover" data-state={helpPresence.state} role="dialog" aria-label="快捷键">
                 <div className="shortcuts">
-                  {SHORTCUTS.map(([label, key]) => (
+                  {SHORTCUTS.map(([label, keys]) => (
                     <div key={label} style={{ display: 'contents' }}>
-                      <span>{label}</span>
-                      <kbd>{key}</kbd>
+                      <span className="shortcutLabel">{label}</span>
+                      <span className="shortcutKeys">
+                        {keys.map((k, idx) => (
+                          <span key={k} style={{ display: 'contents' }}>
+                            {idx > 0 ? <span className="shortcutSep">或</span> : null}
+                            <kbd>{k}</kbd>
+                          </span>
+                        ))}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -924,7 +971,7 @@ export default function App() {
                   notes={wallNotes}
                   archived={wallArchivedNotes}
                   totalCount={allWallTotalCount}
-                  filtered={isFiltered}
+                  filtered={isWallFiltered}
                   now={minuteNow}
                   snoozedUntilById={snoozedUntilById}
                   active={view === 'wall'}
@@ -933,7 +980,7 @@ export default function App() {
                   importing={importing}
                   onCreate={() => openCreate()}
                   onImport={handleImportDsh}
-                  onClearFilter={clearAllFilters}
+                  onClearFilter={clearWallFilters}
                 />
               </div>
             ) : null}
@@ -944,20 +991,20 @@ export default function App() {
                   archived={taskArchivedNotes}
                   totalTaskCount={allActiveTasksCount}
                   totalArchivedCount={allArchivedTasksCount}
-                  filtered={isFiltered}
+                  filtered={isKanbanFiltered}
                   now={now}
                   minuteNow={minuteNow}
                   defaultReminderTime={state.settings.dueReminder.defaultTime}
                   snoozedUntilById={snoozedUntilById}
                   active={view === 'kanban'}
                   handlers={handlers}
-                  onClearFilter={clearAllFilters}
+                  onClearFilter={clearKanbanFilters}
                 />
               </div>
             ) : null}
             {visited.calendar ? (
               <div ref={calLayerRef} className="viewLayer" hidden={view !== 'calendar'}>
-                <CalendarView notes={filteredNotes} now={minuteNow} onOpen={openEdit} />
+                <CalendarView notes={calendarFilteredNotes} now={minuteNow} onOpen={openEdit} />
               </div>
             ) : null}
           </>

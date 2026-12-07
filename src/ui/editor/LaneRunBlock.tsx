@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { fmtElapsed, fmtFull } from '../components/format';
 import { usePresence } from '../components/motion';
 import { buildMediaExtensions, type MediaAssetBridge } from './NoteMediaViews';
-import { buildNoteRichTextExtensions } from './noteRichText';
+import { buildNoteRichTextExtensions, resolveEditorLinkTarget } from './noteRichText';
 
 export interface LaneRunBlockProps {
   run: NoteRun;
@@ -77,7 +77,22 @@ export function LaneRunBlock({ run, expanded, onToggle, bridge }: LaneRunBlockPr
           {summaryPresence.mounted ? (
             <div className="neCollapse" data-open={summaryPresence.state === 'open' ? 'true' : 'false'}>
               <div>
-                <div className="neRunSummary neProse readonly">
+                <div
+                  className="neRunSummary neProse readonly"
+                  onClick={(e) => {
+                    const anchor = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a[href]');
+                    if (!anchor) return;
+                    e.preventDefault();
+                    if (e.button !== 0) return;
+                    const target = resolveEditorLinkTarget(anchor.getAttribute('href'));
+                    if (!target) return;
+                    if (target.kind === 'file') {
+                      void bridgeRef.current?.openFile(target.ref, (anchor.textContent ?? '').trim() || undefined);
+                    } else {
+                      void bridgeRef.current?.openExternal?.(target.url);
+                    }
+                  }}
+                >
                   <EditorContent editor={editor} />
                 </div>
               </div>

@@ -113,9 +113,24 @@ export function useBoard() {
   });
   const revRef = useRef(0);
   const dueRevRef = useRef(0);
+  const updateSigRef = useRef('');
+  const lastAutoCheckAttemptRef = useRef(0);
   const notesRef = useRef<NoteRecord[]>([]);
   notesRef.current = state.notes;
   const autoAttemptedVersionRef = useRef('');
+
+  const applyUpdateDelta = useCallback((r: any) => {
+    if (!r || typeof r !== 'object') return;
+    if (typeof r.updateSignature === 'string') updateSigRef.current = r.updateSignature;
+    const hasNotice = 'updateNotice' in r && Boolean(r.updateNotice);
+    const hasInstall = 'updateInstall' in r && Boolean(r.updateInstall);
+    if (!hasNotice && !hasInstall) return;
+    setState((s) => ({
+      ...s,
+      ...(hasNotice ? { updateNotice: r.updateNotice as UpdateNotice } : {}),
+      ...(hasInstall ? { updateInstall: r.updateInstall as UpdateInstallState } : {}),
+    }));
+  }, []);
 
   const applyDueReminders = useCallback((dueReminders: unknown, dueReminderRevision: unknown) => {
     if (!dueReminders || typeof dueReminders !== 'object') return;
@@ -133,6 +148,7 @@ export function useBoard() {
   const applySnapshot = useCallback((snap: any) => {
     if (!snap || typeof snap !== 'object') return;
     if (typeof snap.revision === 'number') revRef.current = snap.revision;
+    if (typeof snap.updateSignature === 'string') updateSigRef.current = snap.updateSignature;
     let nextDueReminders: DueReminderStateMap | undefined;
     if (snap.dueReminders && typeof snap.dueReminders === 'object') {
       const incomingDueRev = typeof snap.dueReminderRevision === 'number' ? snap.dueReminderRevision : undefined;
@@ -187,12 +203,17 @@ export function useBoard() {
             if (!r) return;
             if (r.changed === false) {
               applyDueReminders(r.dueReminders, r.dueReminderRevision);
+              applyUpdateDelta(r);
               return;
             }
-            if (typeof r.revision === 'number' && r.revision <= revRef.current) return;
+            if (typeof r.revision === 'number' && r.revision <= revRef.current) {
+              applyUpdateDelta(r);
+              return;
+            }
             if (Array.isArray(r.notes)) applySnapshot(r);
             else void reload();
           },
+          () => updateSigRef.current,
         );
       } catch (e) {
         setError(e);
@@ -202,7 +223,7 @@ export function useBoard() {
       cancelled = true;
       stop();
     };
-  }, [reload, applySnapshot, applyDueReminders, setError]);
+  }, [reload, applySnapshot, applyDueReminders, applyUpdateDelta, setError]);
 
   const upsert = useCallback((note: NoteRecord | null, revision?: number) => {
     if (typeof revision === 'number') revRef.current = Math.max(revRef.current, revision);
@@ -362,6 +383,7 @@ export function useBoard() {
 
       async checkUpdates({ force = true, auto = false }: { force?: boolean; auto?: boolean } = {}) {
         const r = await bridge.rpc<any>('update_check', { force, auto });
+        if (typeof r?.updateSignature === 'string') updateSigRef.current = r.updateSignature;
         setState((s) => ({
           ...s,
           updateNotice: r?.notice ? (r.notice as UpdateNotice) : s.updateNotice,
@@ -377,6 +399,7 @@ export function useBoard() {
         }));
         try {
           const r = await bridge.rpc<any>('update_dismiss', { version });
+          if (typeof r?.updateSignature === 'string') updateSigRef.current = r.updateSignature;
           if (r?.notice) {
             setState((s) => ({ ...s, updateNotice: r.notice as UpdateNotice }));
           }
@@ -391,6 +414,7 @@ export function useBoard() {
         }
         try {
           const r = await bridge.rpc<any>('update_install', { version, auto });
+          if (typeof r?.updateSignature === 'string') updateSigRef.current = r.updateSignature;
           if (r?.install) {
             setState((s) => ({ ...s, updateInstall: r.install as UpdateInstallState }));
           }
@@ -405,6 +429,7 @@ export function useBoard() {
       async refreshUpdateStatus() {
         try {
           const r = await bridge.rpc<any>('update_status');
+          if (typeof r?.updateSignature === 'string') updateSigRef.current = r.updateSignature;
           setState((s) => ({
             ...s,
             updateInstall: r?.install ? (r.install as UpdateInstallState) : s.updateInstall,
@@ -435,22 +460,42 @@ export function useBoard() {
     [reload, setError, upsert, mutate, applyDueReminders],
   );
 
-  // Automatic GitHub update check (12s after load + every 6h; server enforces 12h TTL).
+  // Automatic GitHub update check: 3s after load, on keep-alive panel re-entry (60s throttle),
+  // one 45s retry on transient cold-start error, and every 6h; server enforces TTL & boot cooldown.
   useEffect(() => {
     if (state.loading || !state.settings.autoCheckUpdates) return;
-    const startupTimer = window.setTimeout(() => {
-      if (document.visibilityState !== 'hidden') {
-        void api.checkUpdates({ force: false, auto: true }).catch(() => undefined);
-      }
-    }, 12_000);
-    const periodicTimer = window.setInterval(() => {
-      if (document.visibilityState !== 'hidden') {
-        void api.checkUpdates({ force: false, auto: true }).catch(() => undefined);
-      }
-    }, 6 * 3600_000);
+    let disposed = false;
+    let retryTimer = 0;
+
+    const runAutoCheck = (canRetry: boolean, bypassThrottle = false) => {
+      if (disposed || !bridge.isPanelVisible()) return;
+      const nowMs = Date.now();
+      if (!bypassThrottle && nowMs - lastAutoCheckAttemptRef.current < 60_000) return;
+      lastAutoCheckAttemptRef.current = nowMs;
+      void api
+        .checkUpdates({ force: false, auto: true })
+        .then((notice) => {
+          if (disposed || !canRetry || notice?.checkStatus !== 'error') return;
+          window.clearTimeout(retryTimer);
+          retryTimer = window.setTimeout(() => {
+            retryTimer = 0;
+            runAutoCheck(false, true);
+          }, 45_000);
+        })
+        .catch(() => undefined);
+    };
+
+    const startupTimer = window.setTimeout(() => runAutoCheck(true), 3_000);
+    const periodicTimer = window.setInterval(() => runAutoCheck(false, true), 6 * 3600_000);
+    const unsubVisibility = bridge.onPanelVisibilityChange((visible) => {
+      if (visible) runAutoCheck(true);
+    });
     return () => {
+      disposed = true;
       window.clearTimeout(startupTimer);
+      window.clearTimeout(retryTimer);
       window.clearInterval(periodicTimer);
+      unsubVisibility();
     };
   }, [state.loading, state.settings.autoCheckUpdates, api]);
 

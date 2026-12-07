@@ -102,13 +102,14 @@ async function main() {
   });
 
   let lastAutoAttemptVersion = '';
-  const updateTickFn = async () => {
+  const updateTickFn = async (opts?: { onBoot?: boolean }): Promise<boolean> => {
     const settings = await noteStore.getSettings();
-    if (settings.autoCheckUpdates === false) return;
+    if (settings.autoCheckUpdates === false) return true;
     const notice = await updateCheckStore.autoCheck({
       currentVersion: manifestInfo.version,
       force: false,
       autoEnabled: true,
+      onBoot: opts?.onBoot === true,
     });
     if (
       settings.autoInstallUpdates &&
@@ -122,10 +123,11 @@ async function main() {
       const busy =
         noteStore.listActiveLeases().length > 0 ||
         noteStore.list().some((n) => !n.archived && n.lane?.status === 'running');
-      if (busy) return;
+      if (busy) return true;
       lastAutoAttemptVersion = notice.version;
       await pluginUpdater.startUpdate({ expectedVersion: notice.version }).catch(() => undefined);
     }
+    return notice.checkStatus !== 'error';
   };
 
   const dueReminderTickFn = async (now: number) => {

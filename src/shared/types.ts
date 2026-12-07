@@ -297,6 +297,7 @@ export interface BootstrapPayload {
   schedulerStatus: SchedulerRuntimeStatus;
   updateNotice: UpdateNotice;
   updateInstall: UpdateInstallState;
+  updateSignature?: string;
   dueReminders: DueReminderStateMap;
   dueReminderRevision?: number;
 }
@@ -308,6 +309,9 @@ export interface PollPayload {
   settings?: NotesPublicSettings;
   webdavStatus?: WebdavStatus;
   schedulerStatus?: SchedulerRuntimeStatus;
+  updateSignature?: string;
+  updateNotice?: UpdateNotice;
+  updateInstall?: UpdateInstallState;
   dueReminders?: DueReminderStateMap;
   dueReminderRevision?: number;
 }

@@ -8,6 +8,7 @@ import { NoteFile, NoteImage } from './noteRichText';
 export interface MediaAssetBridge {
   getAsset(ref: string): Promise<{ dataUrl: string; mimeType: string; size: number } | null>;
   openFile(ref: string, displayName?: string): Promise<void>;
+  openExternal?: (url: string) => Promise<void> | void;
   onPreviewImage?: (session: LightboxSession) => void;
 }
 

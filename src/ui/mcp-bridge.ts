@@ -1,5 +1,6 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import { PLUGIN_DISPLAY_NAME, PLUGIN_VERSION } from '../shared/constants';
+import { sanitizeExternalUrl } from './editor/noteRichText';
 import { createPanelVisibilityMonitor } from './components/panel-visibility';
 
 export interface LaunchArgs {
@@ -108,6 +109,10 @@ class NotesBridge {
 
   isPanelVisible(): boolean {
     return this.panelVisibility.isVisible();
+  }
+
+  onPanelVisibilityChange(fn: (visible: boolean) => void): () => void {
+    return this.panelVisibility.subscribe(fn);
   }
 
   connect(): Promise<void> {
@@ -220,7 +225,11 @@ class NotesBridge {
   }
 
   /** Visibility-aware revision poll; pauses interval while hidden/occluded and reports live painted visibility. */
-  startPolling(getRevision: () => number, onResult: (r: any) => void): () => void {
+  startPolling(
+    getRevision: () => number,
+    onResult: (r: any) => void,
+    getUpdateSignature?: () => string,
+  ): () => void {
     let timer = 0;
     let busy = false;
     let stopped = false;
@@ -238,6 +247,7 @@ class NotesBridge {
         onResult(
           await this.rpc('poll', {
             sinceRevision: getRevision(),
+            ...(getUpdateSignature ? { sinceUpdateSignature: getUpdateSignature() } : {}),
             uiVisible,
             clientId: this.clientId,
           }),
@@ -313,15 +323,7 @@ class NotesBridge {
   }
 
   async openExternal(rawUrl: string) {
-    let safeUrl = '';
-    try {
-      const u = new URL(rawUrl);
-      if (u.protocol === 'https:' && !u.username && !u.password) {
-        safeUrl = u.toString();
-      }
-    } catch {
-      return;
-    }
+    const safeUrl = sanitizeExternalUrl(rawUrl);
     if (!safeUrl) return;
     if (this.app && this.caps.openLinks) {
       try {
