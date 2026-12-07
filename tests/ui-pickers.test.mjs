@@ -8,6 +8,15 @@ import {
   identifyModelBrand,
   parseModelVariant,
 } from '../src/ui/components/model-groups.ts';
+import {
+  clearViewFilter,
+  createInitialViewFilters,
+  filterAndSortNotesForView,
+  isViewFiltered,
+  patchViewFilter,
+  resolveLaunchTargetView,
+  toggleViewColor,
+} from '../src/ui/components/view-filters.ts';
 
 test('resolveDefaultTaskWorkspace: never silently picks first project when multiple projects exist', () => {
   const projects = [
@@ -168,4 +177,79 @@ test('buildProjectFilterOptions: Paper Wall scope excludes Kanban tasks while ke
   assert.equal(kanbanScope.unboundCount, 0);
   assert.equal(kanbanScope.options.find((o) => o.projectId === 'p-a')?.count, 1);
   assert.equal(kanbanScope.options.find((o) => o.projectId === 'p-b')?.count, 1);
+});
+
+test('view-filters: wall, kanban, and calendar keep independent project/query/color filters and isolated clear', () => {
+  let filters = createInitialViewFilters();
+  assert.equal(isViewFiltered(filters.wall), false);
+  assert.equal(isViewFiltered(filters.kanban), false);
+  assert.equal(isViewFiltered(filters.calendar), false);
+
+  // Filter kanban to project A + search + color; wall and calendar stay untouched
+  filters = patchViewFilter(filters, 'kanban', { projectFilter: 'd:/projects/alpha', query: 'task' });
+  filters = toggleViewColor(filters, 'kanban', 'green');
+  assert.equal(filters.kanban.projectFilter, 'd:/projects/alpha');
+  assert.equal(filters.kanban.query, 'task');
+  assert.deepEqual(filters.kanban.colors, ['green']);
+  assert.equal(isViewFiltered(filters.kanban), true);
+  assert.equal(isViewFiltered(filters.wall), false);
+  assert.equal(isViewFiltered(filters.calendar), false);
+
+  // Filter wall separately, then clear wall -> kanban filter must remain intact
+  filters = patchViewFilter(filters, 'wall', { query: '提示词' });
+  filters = toggleViewColor(filters, 'wall', 'blue');
+  assert.equal(isViewFiltered(filters.wall), true);
+
+  filters = clearViewFilter(filters, 'wall');
+  assert.equal(isViewFiltered(filters.wall), false);
+  assert.equal(filters.kanban.projectFilter, 'd:/projects/alpha');
+  assert.equal(filters.kanban.query, 'task');
+  assert.deepEqual(filters.kanban.colors, ['green']);
+
+  // Toggle color off removes it only from that view
+  filters = toggleViewColor(filters, 'kanban', 'green');
+  assert.deepEqual(filters.kanban.colors, []);
+});
+
+test('view-filters: filterAndSortNotesForView isolates kanban project filter from wall prompts and calendar', () => {
+  const projects = [
+    { id: 'p-a', projectId: 'p-a', name: 'alpha', workspacePath: 'D:\\Projects\\alpha' },
+    { id: 'p-b', projectId: 'p-b', name: 'beta', workspacePath: 'D:\\Projects\\beta' },
+  ];
+  const notes = [
+    { id: 'w-unbound', title: '通用提示词', text: 'review prompt', pinned: true, archived: false, color: 'yellow', origin: 'user', createdAt: 1, updatedAt: 10 },
+    { id: 'w-beta', title: 'Beta 提示词', text: 'beta prompt', pinned: false, archived: false, color: 'blue', origin: 'user', workspace: 'D:\\Projects\\beta', createdAt: 2, updatedAt: 20 },
+    { id: 't-alpha', title: 'Alpha 任务', text: 'fix bug', pinned: false, archived: false, color: 'green', origin: 'user', workspace: 'D:\\Projects\\alpha', lane: { status: 'todo' }, createdAt: 3, updatedAt: 30 },
+    { id: 't-beta', title: 'Beta 任务', text: 'ship feature', pinned: false, archived: false, color: 'pink', origin: 'user', workspace: 'D:\\Projects\\beta', lane: { status: 'todo' }, createdAt: 4, updatedAt: 40 },
+  ];
+
+  const options = buildProjectFilterOptions(projects, notes).options;
+  const filters = patchViewFilter(createInitialViewFilters(), 'kanban', { projectFilter: 'd:/projects/alpha' });
+
+  const kanbanResult = filterAndSortNotesForView(notes, filters.kanban, options, (n) => Boolean(n.lane));
+  assert.deepEqual(
+    kanbanResult.map((n) => n.id),
+    ['t-alpha'],
+  );
+
+  // Paper Wall remains unfiltered: both unbound and other-project prompts are still visible, pinned first
+  const wallResult = filterAndSortNotesForView(notes, filters.wall, options, (n) => !n.lane);
+  assert.deepEqual(
+    wallResult.map((n) => n.id),
+    ['w-unbound', 'w-beta'],
+  );
+
+  // Calendar remains unfiltered: all items remain visible so due dates in other projects are not hidden
+  const calResult = filterAndSortNotesForView(notes, filters.calendar, options);
+  assert.deepEqual(
+    calResult.map((n) => n.id),
+    ['w-unbound', 't-beta', 't-alpha', 'w-beta'],
+  );
+});
+
+test('view-filters: resolveLaunchTargetView routes launch filters to the target tab', () => {
+  assert.equal(resolveLaunchTargetView('wall', { view: 'kanban' }), 'kanban');
+  assert.equal(resolveLaunchTargetView('wall', { lane: 'todo' }), 'kanban');
+  assert.equal(resolveLaunchTargetView('kanban', { view: 'calendar', lane: 'todo' }), 'calendar');
+  assert.equal(resolveLaunchTargetView('kanban', {}), 'kanban');
 });
