@@ -105,6 +105,10 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
   let pollRunning = false;
 
   const idleSeenAt = new Map<string, number>();
+  // Tracks the latest timestamp a running conversation was observed active (RUN_STATE_RUNNING / CANCELLING),
+  // keyed by noteId and scoped to sessionId so renewed runs never inherit stale heartbeats.
+  // Set by pollActiveRuns / timeout pre-check; cleared on settle, stopLeaderTimers, or when no leases remain.
+  const runAliveSeenAt = new Map<string, { sessionId: string; at: number }>();
 
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let scheduleTimer: ReturnType<typeof setInterval> | null = null;
@@ -228,16 +232,53 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
       for (const note of notes) {
         if (stopped) break;
 
-        // 1. Timeout reaper (30m) for schedule-triggered running tasks
+        // 1. Timeout reaper (30m inactivity) for schedule-triggered running tasks.
+        // Auto-renews while the remote conversation stays RUN_STATE_RUNNING / CANCELLING,
+        // and reaps once 30m pass without an active heartbeat (or if lease/session is gone).
         if (
           note.lane?.status === 'running' &&
           note.lane.run &&
           note.lane.run.finishedAt === undefined &&
-          note.lane.run.by === 'schedule' &&
-          now - note.lane.run.startedAt >= SCHEDULE_RUN_TIMEOUT_MS
+          note.lane.run.by === 'schedule'
         ) {
-          await noteStore.settleTaskRun(note.id, false, '超时未收尾').catch(() => {});
-          continue;
+          const lease = noteStore.getLease(note.id);
+          const activeSessionId = lease?.sessionId;
+          const alive = runAliveSeenAt.get(note.id);
+          const lastAliveAt =
+            alive && activeSessionId && alive.sessionId === activeSessionId
+              ? Math.max(note.lane.run.startedAt, alive.at)
+              : note.lane.run.startedAt;
+
+          if (now - lastAliveAt >= SCHEDULE_RUN_TIMEOUT_MS) {
+            let reaped = false;
+            if (lsClient && activeSessionId && !activeSessionId.startsWith('pending:')) {
+              const conv = await lsClient.getConversation(activeSessionId).catch(() => undefined);
+              const runState = conv?.state?.runState;
+              if (runState === 'RUN_STATE_RUNNING' || runState === 'RUN_STATE_CANCELLING') {
+                runAliveSeenAt.set(note.id, { sessionId: activeSessionId, at: now });
+              } else {
+                idleSeenAt.delete(note.id);
+                runAliveSeenAt.delete(note.id);
+                if (noteStore.getLease(note.id)?.sessionId === activeSessionId) {
+                  if (conv === null) {
+                    await noteStore.settleTaskRun(note.id, false, '后台会话已被删除').catch(() => {});
+                  } else if (runState === 'RUN_STATE_IDLE') {
+                    const summary = conv?.state?.summary?.trim() || '已在后台会话执行完成';
+                    await noteStore.settleTaskRun(note.id, true, summary).catch(() => {});
+                  } else {
+                    await noteStore.settleTaskRun(note.id, false, '超时未收尾').catch(() => {});
+                  }
+                }
+                reaped = true;
+              }
+            } else {
+              idleSeenAt.delete(note.id);
+              runAliveSeenAt.delete(note.id);
+              await noteStore.settleTaskRun(note.id, false, '超时未收尾').catch(() => {});
+              reaped = true;
+            }
+            if (reaped) continue;
+          }
         }
 
         const schedule = note.schedule;
@@ -348,6 +389,7 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
     const leases = noteStore.listActiveLeases();
     if (leases.length === 0) {
       idleSeenAt.clear();
+      runAliveSeenAt.clear();
       return;
     }
     pollRunning = true;
@@ -363,6 +405,7 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
 
         if (conv === null) {
           idleSeenAt.delete(lease.noteId);
+          runAliveSeenAt.delete(lease.noteId);
           await noteStore
             .settleTaskRun(lease.noteId, false, '后台会话已被删除')
             .catch(() => {});
@@ -372,6 +415,7 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
         const runState = conv.state?.runState;
         if (runState === 'RUN_STATE_RUNNING' || runState === 'RUN_STATE_CANCELLING') {
           idleSeenAt.delete(lease.noteId);
+          runAliveSeenAt.set(lease.noteId, { sessionId: conversationId, at: now });
           continue;
         }
 
@@ -386,6 +430,7 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
             continue;
           }
           idleSeenAt.delete(lease.noteId);
+          runAliveSeenAt.delete(lease.noteId);
           // Re-check lease existence before fallback settle
           if (noteStore.getLease(lease.noteId)?.sessionId === conversationId) {
             const summary = conv.state?.summary?.trim() || '已在后台会话执行完成';
@@ -477,6 +522,8 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
   function stopLeaderTimers(): void {
     dueArmSeq += 1;
     dueNudgePending = false;
+    idleSeenAt.clear();
+    runAliveSeenAt.clear();
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     if (scheduleTimer) clearInterval(scheduleTimer);
     if (dueExactTimer) clearTimeout(dueExactTimer);

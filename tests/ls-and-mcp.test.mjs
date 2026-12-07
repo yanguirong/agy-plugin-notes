@@ -755,3 +755,174 @@ test('mcp-tools: notes_create canonicalizes agent workspace paths & resolves pro
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('scheduler: auto-renews lease for long-running scheduled tasks beyond 30m and reaps after 30m inactivity', async () => {
+  const tmp = makeTempDir('agy-notes-lease-renew-');
+  try {
+    const dataDir = path.join(tmp, 'data');
+    const projectsDir = path.join(tmp, 'projects');
+    mkdirSync(projectsDir, { recursive: true });
+    writeFileSync(
+      path.join(projectsDir, 'p1.json'),
+      JSON.stringify({
+        id: 'proj-demo',
+        name: 'demo-web-app',
+        projectResources: {
+          resources: [{ folderUri: 'file:///d%3A/projects/demo-web-app' }],
+        },
+      }),
+    );
+
+    const assetStore = createAssetStore(path.join(dataDir, 'assets'));
+    const noteStore = createNoteStore({ dataDir, assetStore });
+    await noteStore.init();
+
+    let createdCount = 0;
+    let convMode = 'running'; // 'running' | 'idle' | 'error'
+    let probeCount = 0;
+
+    const fakeLs = {
+      async getEndpoint() {
+        return {
+          addr: '127.0.0.1:58650',
+          baseUrl: 'http://127.0.0.1:58650',
+          csrfToken: 'tok',
+          isDynamic: false,
+        };
+      },
+      async callLanguageServer() {
+        return {};
+      },
+      async callConversationService() {
+        return {};
+      },
+      async listProjectIds() {
+        return ['proj-demo'];
+      },
+      async readProject() {
+        return null;
+      },
+      async createConversation() {
+        createdCount += 1;
+        return { id: `conv-${createdCount}`, state: { runState: 'RUN_STATE_RUNNING' } };
+      },
+      async getConversation(id) {
+        probeCount += 1;
+        if (convMode === 'error') throw new Error('LS temporarily unreachable');
+        if (convMode === 'idle') {
+          return { id, state: { runState: 'RUN_STATE_IDLE', summary: 'Long task completed' } };
+        }
+        return { id, state: { runState: 'RUN_STATE_RUNNING' } };
+      },
+      async refreshMcpServer() {},
+    };
+
+    const projectResolver = createProjectResolver({ projectsDir, platform: 'win32' });
+    const dispatcher = createTaskDispatcher({
+      noteStore,
+      assetStore,
+      lsClient: fakeLs,
+      projectResolver,
+    });
+
+    const MIN = 60_000;
+    const t0 = Date.now();
+    const task = await noteStore.create({
+      title: 'Long refactor task',
+      text: 'Refactor module safely',
+      laneStatus: 'todo',
+      workspace: 'D:\\projects\\demo-web-app',
+      schedule: { enabled: true, mode: 'interval', everyMin: 20 },
+    });
+    await noteStore.setSchedule(task.id, {
+      enabled: true,
+      mode: 'interval',
+      everyMin: 20,
+      nextAt: t0 - 1_000,
+    });
+
+    const scheduler = createBackgroundScheduler({
+      dataDir,
+      noteStore,
+      taskDispatcher: dispatcher,
+      scheduleMath: { nextFireAt, isNoteScheduleDue, scheduleBlockReason, applyScheduleDispatch },
+      lsClient: fakeLs,
+      nowFn: () => t0,
+      enableTimers: false,
+    });
+
+    // 1. Initial dispatch at t0
+    await scheduler.tickSchedules(t0);
+    const dispatched = noteStore.get(task.id);
+    const startedAt = dispatched.lane.run.startedAt;
+    assert.equal(dispatched.lane.status, 'running');
+    assert.equal(noteStore.getLease(task.id)?.sessionId, 'conv-1');
+    assert.equal(createdCount, 1);
+
+    // 2. Heartbeat at +25m keeps lease fresh; at +40m (>30m since startedAt) it must NOT reap or re-dispatch
+    await scheduler.pollActiveRuns(startedAt + 25 * MIN);
+    await scheduler.tickSchedules(startedAt + 40 * MIN);
+    const stillRunning = noteStore.get(task.id);
+    assert.equal(stillRunning.lane.status, 'running');
+    assert.equal(noteStore.getLease(task.id)?.sessionId, 'conv-1');
+    assert.equal(createdCount, 1);
+    assert.equal(stillRunning.schedule.lastResult, '上一轮未结束，本轮跳过');
+
+    // 3. Simulated restart/failover: a fresh scheduler has empty memory, at +60m it probes LS before reaping
+    const schedulerAfterRestart = createBackgroundScheduler({
+      dataDir,
+      noteStore,
+      taskDispatcher: dispatcher,
+      scheduleMath: { nextFireAt, isNoteScheduleDue, scheduleBlockReason, applyScheduleDispatch },
+      lsClient: fakeLs,
+      nowFn: () => startedAt + 60 * MIN,
+      enableTimers: false,
+    });
+    const probesBefore = probeCount;
+    await schedulerAfterRestart.tickSchedules(startedAt + 60 * MIN);
+    assert.ok(probeCount > probesBefore, 'should probe live conversation before reaping');
+    assert.equal(noteStore.get(task.id)?.lane?.status, 'running');
+    assert.equal(noteStore.getLease(task.id)?.sessionId, 'conv-1');
+    assert.equal(createdCount, 1);
+
+    // 4. If LS becomes unreachable for >= 30m after last confirmed heartbeat (+60m -> +91m), reaper settles to avoid deadlock
+    convMode = 'error';
+    await schedulerAfterRestart.tickSchedules(startedAt + 91 * MIN);
+    const reaped = noteStore.get(task.id);
+    assert.equal(reaped.lane.status, 'todo');
+    assert.equal(reaped.lane.run.ok, false);
+    assert.equal(reaped.lane.run.summary, '超时未收尾');
+    assert.equal(noteStore.getLease(task.id), undefined);
+
+    // 5. After restart, if session already transitioned to RUN_STATE_IDLE past 30m, settle cleanly as success (not timeout failure)
+    convMode = 'running';
+    await noteStore.setSchedule(task.id, {
+      enabled: true,
+      mode: 'interval',
+      everyMin: 20,
+      nextAt: startedAt + 92 * MIN,
+    });
+    await schedulerAfterRestart.tickSchedules(startedAt + 92 * MIN);
+    const secondRunStart = noteStore.get(task.id).lane.run.startedAt;
+    assert.equal(createdCount, 2);
+
+    const schedulerIdleCheck = createBackgroundScheduler({
+      dataDir,
+      noteStore,
+      taskDispatcher: dispatcher,
+      scheduleMath: { nextFireAt, isNoteScheduleDue, scheduleBlockReason, applyScheduleDispatch },
+      lsClient: fakeLs,
+      nowFn: () => secondRunStart + 35 * MIN,
+      enableTimers: false,
+    });
+    convMode = 'idle';
+    await schedulerIdleCheck.tickSchedules(secondRunStart + 35 * MIN);
+    const settledOk = noteStore.get(task.id);
+    assert.equal(settledOk.lane.status, 'todo');
+    assert.equal(settledOk.lane.run.ok, true);
+    assert.equal(settledOk.lane.run.summary, 'Long task completed');
+    assert.equal(noteStore.getLease(task.id), undefined);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
