@@ -9,6 +9,7 @@ export interface CustomSelectOption {
   hint?: string;
   dot?: string;
   icon?: ReactNode;
+  tone?: 'warn';
   muted?: boolean;
   disabled?: boolean;
   /** Render a hairline divider immediately below this option. */
@@ -25,6 +26,7 @@ export interface CustomSelectProps {
   placeholder?: string;
   disabled?: boolean;
   error?: boolean;
+  tone?: 'warn';
   size?: 'sm' | 'md' | 'compact';
   align?: 'start' | 'end';
   minMenuWidth?: number;
@@ -45,6 +47,7 @@ export function CustomSelect({
   placeholder = '请选择…',
   disabled = false,
   error = false,
+  tone,
   size = 'sm',
   align = 'start',
   minMenuWidth,
@@ -171,6 +174,7 @@ export function CustomSelect({
         data-size={size}
         data-open={open}
         data-error={error || undefined}
+        data-tone={tone || selectedOpt?.tone || undefined}
         data-placeholder={isPlaceholder || undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -223,6 +227,7 @@ export function CustomSelect({
                   disabled={opt.disabled}
                   className="csOption"
                   data-muted={opt.muted || undefined}
+                  data-tone={opt.tone || undefined}
                   title={opt.title ?? opt.label}
                   onMouseEnter={() => setActiveIdx(idx)}
                   onClick={() => selectOption(opt)}

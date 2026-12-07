@@ -79,15 +79,17 @@ async function main() {
   const webdavSync = createWebdavSync({ dataDir, noteStore });
   const dshImporter = {
     detect: () => detectDshNotes(noteStore),
-    importAll: () =>
-      importFromDsh({
+    importAll: async () => {
+      await projectResolver.listProjects({ forceRefresh: true }).catch(() => []);
+      return importFromDsh({
         noteStore,
         assetStore,
         resolveProjectId: async (ws) => {
           const binding = await projectResolver.resolveWorkspaceToProject(ws);
           return binding.projectId;
         },
-      }),
+      });
+    },
   };
 
   const manifestInfo = readPluginManifestInfo(pluginRoot);

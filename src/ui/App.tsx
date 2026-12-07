@@ -610,7 +610,12 @@ export default function App() {
     setImporting(true);
     try {
       const r = await api.importDsh();
-      showToast(`已导入 ${r.imported} 条便签，复制 ${r.copiedAssets} 个附件`);
+      const unmatched = r.unmatchedWorkspaces ?? [];
+      const unmatchedHint =
+        unmatched.length > 0
+          ? `；${unmatched.slice(0, 2).map(folderNameOf).join('、')}${unmatched.length > 2 ? ` 等 ${unmatched.length} 个工作区` : ''} 尚未添加到 Antigravity`
+          : '';
+      showToast(`已导入 ${r.imported} 条便签，复制 ${r.copiedAssets} 个附件${unmatchedHint}`);
     } catch (e) {
       showToast(errorText(e), 'err');
     } finally {
@@ -622,7 +627,7 @@ export default function App() {
     if (reloading) return;
     setReloading(true);
     try {
-      await Promise.all([api.reload(), new Promise((r) => window.setTimeout(r, 450))]);
+      await Promise.all([api.reload({ forceProjects: true }), new Promise((r) => window.setTimeout(r, 450))]);
     } finally {
       setReloading(false);
     }
@@ -842,14 +847,23 @@ export default function App() {
                           aria-selected={selected}
                           className="projectOption"
                           data-empty={opt.count === 0}
-                          title={opt.workspacePath}
+                          title={
+                            opt.registered
+                              ? opt.workspacePath
+                              : `${opt.workspacePath}（尚未添加到 Antigravity Projects）`
+                          }
                           onClick={() => {
                             setProjectFilter(opt.value);
                             setProjectOpen(false);
                           }}
                         >
-                          <Folder size={13} aria-hidden="true" className="projectOptionIcon" />
+                          {opt.registered ? (
+                            <Folder size={13} aria-hidden="true" className="projectOptionIcon" />
+                          ) : (
+                            <AlertTriangle size={13} aria-hidden="true" className="projectOptionIcon is-warn" />
+                          )}
                           <span className="projectOptionName">{opt.label}</span>
+                          {!opt.registered ? <span className="projectOptionHint">未添加</span> : null}
                           <span className="projectOptionCount">{opt.count}</span>
                           <Check size={13} aria-hidden="true" className="projectOptionCheck" data-visible={selected} />
                         </button>
@@ -974,6 +988,7 @@ export default function App() {
                   filtered={isWallFiltered}
                   now={minuteNow}
                   snoozedUntilById={snoozedUntilById}
+                  projects={state.projects}
                   active={view === 'wall'}
                   handlers={handlers}
                   dsh={state.dsh}
@@ -996,6 +1011,7 @@ export default function App() {
                   minuteNow={minuteNow}
                   defaultReminderTime={state.settings.dueReminder.defaultTime}
                   snoozedUntilById={snoozedUntilById}
+                  projects={state.projects}
                   active={view === 'kanban'}
                   handlers={handlers}
                   onClearFilter={clearKanbanFilters}

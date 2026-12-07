@@ -119,6 +119,7 @@ export type TaskDispatchFailureReason =
   | 'busy'
   | 'no-dispatch'
   | 'missing-workspace'
+  | 'unregistered-workspace'
   | 'dispatch-failed';
 
 export type TaskDispatchResult =
@@ -180,11 +181,28 @@ export function createTaskDispatcher(deps: {
         current.projectId,
         current.lane.environmentId,
       );
+      if (!binding.projectId) {
+        binding = await projectResolver.resolveWorkspaceToProject(
+          workspace,
+          current.projectId,
+          current.lane.environmentId,
+          { forceRefresh: true },
+        );
+      }
     } catch (err: any) {
       return {
         ok: false,
         reason: 'dispatch-failed',
         error: err?.message || '解析工作空间对应项目失败',
+      };
+    }
+
+    if (!binding.projectId) {
+      const displayWs = binding.workspacePath || workspace;
+      return {
+        ok: false,
+        reason: 'unregistered-workspace',
+        error: `工作区「${displayWs}」尚未添加到 Antigravity Projects，请先在 Antigravity 中打开该目录作为项目，或改选已有工作区`,
       };
     }
 

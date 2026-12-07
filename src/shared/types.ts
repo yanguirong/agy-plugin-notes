@@ -278,6 +278,7 @@ export interface DshImportResult {
   updated: number;
   copiedAssets: number;
   total: number;
+  unmatchedWorkspaces?: string[];
 }
 
 export interface SchedulerRuntimeStatus {

@@ -172,10 +172,21 @@ export async function importFromDsh(deps: {
   ]);
 
   const enrichedRecords: NoteRecord[] = [];
+  const unmatchedSeen = new Set<string>();
+  const unmatchedWorkspaces: string[] = [];
   for (const rec of rawRecords) {
     if (rec.workspace && !rec.projectId && deps.resolveProjectId) {
       const projectId = await deps.resolveProjectId(rec.workspace).catch(() => undefined);
-      enrichedRecords.push(projectId ? { ...rec, projectId } : rec);
+      if (projectId) {
+        enrichedRecords.push({ ...rec, projectId });
+      } else {
+        const key = rec.workspace.toLowerCase();
+        if (!unmatchedSeen.has(key)) {
+          unmatchedSeen.add(key);
+          unmatchedWorkspaces.push(rec.workspace);
+        }
+        enrichedRecords.push(rec);
+      }
     } else {
       enrichedRecords.push(rec);
     }
@@ -197,5 +208,6 @@ export async function importFromDsh(deps: {
     updated,
     copiedAssets,
     total: enrichedRecords.length,
+    ...(unmatchedWorkspaces.length > 0 ? { unmatchedWorkspaces } : {}),
   };
 }

@@ -175,6 +175,7 @@ export interface ProjectResolver {
     workspacePath: string | undefined | null,
     explicitProjectId?: string | null,
     explicitEnvironmentId?: string | null,
+    opts?: { forceRefresh?: boolean },
   ): Promise<ResolvedProjectBinding>;
 }
 
@@ -255,6 +256,7 @@ export function createProjectResolver(options: ProjectResolverOptions = {}): Pro
     workspacePath: string | undefined | null,
     explicitProjectId?: string | null,
     explicitEnvironmentId?: string | null,
+    opts?: { forceRefresh?: boolean },
   ): Promise<ResolvedProjectBinding> {
     const rawTrimmed = workspacePath?.trim() || '';
     const isBareName =
@@ -264,7 +266,7 @@ export function createProjectResolver(options: ProjectResolverOptions = {}): Pro
         ? rawTrimmed
         : decodeWorkspaceUriToPath(rawTrimmed, platform)
       : '';
-    const projects = await listProjects();
+    const projects = await listProjects({ forceRefresh: Boolean(opts?.forceRefresh) });
 
     if (explicitProjectId) {
       const hit = projects.find((p) => p.id === explicitProjectId);

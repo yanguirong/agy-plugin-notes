@@ -27,7 +27,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TimePicker } from '../components/DateTimePicker';
 import { closeTopFloatingPicker } from '../components/FloatingPopover';
-import { fmtFull } from '../components/format';
+import { fmtFull, folderNameOf } from '../components/format';
 import { ModelPicker } from '../components/ModelPicker';
 import { useDialogFocus, usePresence } from '../components/motion';
 import { HOST_DEFAULT_MODEL_LABEL } from '../components/tokens';
@@ -349,7 +349,12 @@ export function SettingsDialog({
     setImportNote(null);
     try {
       const r = await api.importDsh();
-      const msg = `已导入 ${r.imported} 条，更新 ${r.updated} 条，复制 ${r.copiedAssets} 个附件`;
+      const unmatched = r.unmatchedWorkspaces ?? [];
+      const unmatchedHint =
+        unmatched.length > 0
+          ? `；${unmatched.slice(0, 2).map(folderNameOf).join('、')}${unmatched.length > 2 ? ` 等 ${unmatched.length} 个工作区` : ''} 尚未添加到 Antigravity Projects`
+          : '';
+      const msg = `已导入 ${r.imported} 条，更新 ${r.updated} 条，复制 ${r.copiedAssets} 个附件${unmatchedHint}`;
       setImportNote({ tone: 'ok', text: msg });
       onToast(msg);
     } catch (e) {

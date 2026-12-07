@@ -1,6 +1,8 @@
-import type { NoteRecord, TaskStatus } from '../../shared/types';
+import type { AgyProjectOption, NoteRecord, TaskStatus } from '../../shared/types';
+import { isWorkspaceRegistered } from '../../shared/project-filter';
 import {
   AlarmClock,
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   CalendarDays,
@@ -117,6 +119,7 @@ const TaskLaneCard = memo(function TaskLaneCard({
   now,
   defaultReminderTime,
   snoozedUntil,
+  projects,
   compact,
   h,
   dragging,
@@ -131,6 +134,7 @@ const TaskLaneCard = memo(function TaskLaneCard({
   now: number;
   defaultReminderTime: string;
   snoozedUntil?: number;
+  projects?: AgyProjectOption[];
   compact: boolean;
   h: KanbanHandlers;
   dragging: boolean;
@@ -157,6 +161,9 @@ const TaskLaneCard = memo(function TaskLaneCard({
   const snippet = useMemo(() => (compact ? '' : mdSnippet(note.text, 100)), [compact, note.text]);
   const summaryPlain = useMemo(() => (!compact && run?.summary ? mdToPlainText(run.summary) : ''), [compact, run?.summary]);
   const streak = schedule?.failureStreak ?? 0;
+  const wsUnregistered = Boolean(
+    note.workspace && projects && !isWorkspaceRegistered(projects, note.workspace, note.projectId),
+  );
   const isResetting = busyAction === 'reset' || resetting;
   const busy = busyAction !== null || resetting;
 
@@ -293,10 +300,21 @@ const TaskLaneCard = memo(function TaskLaneCard({
               </button>
             ) : null}
             {note.workspace ? (
-              <span className="chip" title={note.workspace}>
-                <Folder size={11} aria-hidden="true" />
-                <span>{folderNameOf(note.workspace)}</span>
-              </span>
+              wsUnregistered ? (
+                <span
+                  className="chip"
+                  data-tone="warn"
+                  title={`${note.workspace}（尚未添加到 Antigravity Projects，执行前请先在 Antigravity 中打开该目录或改选工作区）`}
+                >
+                  <AlertTriangle size={11} aria-hidden="true" />
+                  <span>{folderNameOf(note.workspace)} · 未添加</span>
+                </span>
+              ) : (
+                <span className="chip" title={note.workspace}>
+                  <Folder size={11} aria-hidden="true" />
+                  <span>{folderNameOf(note.workspace)}</span>
+                </span>
+              )
             ) : !settled ? (
               <span className="chip" data-tone="danger">
                 <Folder size={11} aria-hidden="true" />
@@ -351,7 +369,13 @@ const TaskLaneCard = memo(function TaskLaneCard({
                 type="button"
                 className="runBtn soft"
                 disabled={busy || !note.workspace}
-                title={note.workspace ? '重跑' : '先设置工作区'}
+                title={
+                  !note.workspace
+                    ? '先设置工作区'
+                    : wsUnregistered
+                      ? '工作区尚未在 Antigravity 添加（点击将先刷新项目列表再校验）'
+                      : '重跑'
+                }
                 onClick={() => act('dispatch', () => h.dispatch(note))}
               >
                 <RefreshCw
@@ -367,7 +391,13 @@ const TaskLaneCard = memo(function TaskLaneCard({
                 type="button"
                 className="runBtn restSoft"
                 disabled={busy || !note.workspace}
-                title={note.workspace ? '执行' : '先设置工作区'}
+                title={
+                  !note.workspace
+                    ? '先设置工作区'
+                    : wsUnregistered
+                      ? '工作区尚未在 Antigravity 添加（点击将先刷新项目列表再校验）'
+                      : '执行'
+                }
                 onClick={() => act('dispatch', () => h.dispatch(note))}
               >
                 {busyAction === 'dispatch' ? (
@@ -396,6 +426,7 @@ function LaneColumn({
   minuteNow,
   defaultReminderTime,
   snoozedUntilById,
+  projects,
   handlers,
   draggingId,
   resettingId,
@@ -416,6 +447,7 @@ function LaneColumn({
   minuteNow: number;
   defaultReminderTime: string;
   snoozedUntilById?: Record<string, number>;
+  projects?: AgyProjectOption[];
   handlers: KanbanHandlers;
   draggingId: string | null;
   resettingId: string | null;
@@ -489,6 +521,7 @@ function LaneColumn({
               now={cardNow}
               defaultReminderTime={defaultReminderTime}
               snoozedUntil={snoozedUntilById?.[n.id]}
+              projects={projects}
               compact={compact}
               h={handlers}
               dragging={draggingId === n.id}
@@ -517,6 +550,7 @@ export interface KanbanProps {
   minuteNow?: number;
   defaultReminderTime?: string;
   snoozedUntilById?: Record<string, number>;
+  projects?: AgyProjectOption[];
   active?: boolean;
   handlers: KanbanHandlers;
   onClearFilter?(): void;
@@ -532,6 +566,7 @@ export function KanbanView({
   minuteNow = now,
   defaultReminderTime = '09:00',
   snoozedUntilById,
+  projects,
   active = true,
   handlers,
   onClearFilter,
@@ -663,6 +698,7 @@ export function KanbanView({
                 minuteNow={minuteNow}
                 defaultReminderTime={defaultReminderTime}
                 snoozedUntilById={snoozedUntilById}
+                projects={projects}
                 handlers={handlers}
                 draggingId={drag.id}
                 resettingId={resettingId}

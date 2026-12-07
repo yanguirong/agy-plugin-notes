@@ -46,7 +46,13 @@ export interface ScheduleMathLike {
   scheduleBlockReason(note: NoteRecord): string | undefined;
   applyScheduleDispatch(
     schedule: NoteSchedule,
-    outcome: 'dispatched' | 'busy' | 'missing-workspace' | 'no-dispatch' | 'dispatch-failed',
+    outcome:
+      | 'dispatched'
+      | 'busy'
+      | 'missing-workspace'
+      | 'unregistered-workspace'
+      | 'no-dispatch'
+      | 'dispatch-failed',
     now: number,
   ): NoteSchedule;
 }
@@ -366,6 +372,7 @@ export function createBackgroundScheduler(deps: BackgroundSchedulerDeps): Backgr
           }
         } else if (
           res.reason === 'missing-workspace' ||
+          res.reason === 'unregistered-workspace' ||
           res.reason === 'no-dispatch' ||
           res.reason === 'dispatch-failed'
         ) {

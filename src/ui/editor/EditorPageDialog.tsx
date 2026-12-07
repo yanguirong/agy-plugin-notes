@@ -8,6 +8,7 @@ import type {
 } from '../../shared/types';
 import { normalizeModelIdentifier } from '../../shared/constants';
 import {
+  isWorkspaceRegistered,
   resolveDefaultTaskWorkspace,
   resolveProjectIdForWorkspace,
   resolveWorkspaceSelectState,
@@ -277,13 +278,15 @@ function EditorSession({
     () => resolveWorkspaceSelectState(projects, workspace),
     [projects, workspace],
   );
+  const selectedPlainWsOpt = useMemo(
+    () => plainWorkspaceOpts.find((o) => o.path === selectedPlainWsValue) ?? null,
+    [plainWorkspaceOpts, selectedPlainWsValue],
+  );
+  const selectedPlainWsUnregistered = Boolean(selectedPlainWsOpt?.unregistered);
   const selectedPlainWsLabel = useMemo(() => {
     if (!selectedPlainWsValue) return '无关联项目';
-    return (
-      plainWorkspaceOpts.find((o) => o.path === selectedPlainWsValue)?.label ??
-      (folderNameOf(selectedPlainWsValue) || selectedPlainWsValue)
-    );
-  }, [selectedPlainWsValue, plainWorkspaceOpts]);
+    return selectedPlainWsOpt?.label ?? (folderNameOf(selectedPlainWsValue) || selectedPlainWsValue);
+  }, [selectedPlainWsValue, selectedPlainWsOpt]);
 
   // Sync external note updates (e.g. background dispatch/settlement while open)
   useEffect(() => {
@@ -824,13 +827,22 @@ function EditorSession({
                           className="neInlineWsBtn"
                           data-set={Boolean(workspace)}
                           data-open={wsPopOpen}
+                          data-warn={selectedPlainWsUnregistered || undefined}
                           aria-haspopup="listbox"
                           aria-expanded={wsPopOpen}
-                          title={workspace || '选择关联项目（可选）'}
+                          title={
+                            selectedPlainWsUnregistered
+                              ? `${workspace}（尚未添加到 Antigravity Projects）`
+                              : workspace || '选择关联项目（可选）'
+                          }
                           disabled={saving}
                           onClick={() => setWsPopOpen((o) => !o)}
                         >
-                          <Folder size={12} aria-hidden="true" className="neInlineWsIcon" />
+                          {selectedPlainWsUnregistered ? (
+                            <AlertTriangle size={12} aria-hidden="true" className="neInlineWsIcon" />
+                          ) : (
+                            <Folder size={12} aria-hidden="true" className="neInlineWsIcon" />
+                          )}
                           <span className="neInlineWsLabel">{selectedPlainWsLabel}</span>
                           <ChevronDown size={12} aria-hidden="true" className="neInlineWsCaret" />
                         </button>
@@ -869,7 +881,7 @@ function EditorSession({
                                     role="option"
                                     aria-selected={active}
                                     className="projectOption"
-                                    title={opt.path}
+                                    title={opt.unregistered ? `${opt.path}（尚未添加到 Antigravity Projects）` : opt.path}
                                     onClick={() => {
                                       if (!savingRef.current) {
                                         setWorkspace(opt.path);
@@ -878,8 +890,13 @@ function EditorSession({
                                       setWsPopOpen(false);
                                     }}
                                   >
-                                    <Folder size={13} aria-hidden="true" className="projectOptionIcon" />
+                                    {opt.unregistered ? (
+                                      <AlertTriangle size={13} aria-hidden="true" className="projectOptionIcon is-warn" />
+                                    ) : (
+                                      <Folder size={13} aria-hidden="true" className="projectOptionIcon" />
+                                    )}
                                     <span className="projectOptionName">{opt.label}</span>
+                                    {opt.unregistered ? <span className="projectOptionHint">未添加</span> : null}
                                     <Check size={13} aria-hidden="true" className="projectOptionCheck" data-visible={active} />
                                   </button>
                                 );
@@ -1190,7 +1207,13 @@ function EditorSession({
             return next ? `，下次 ${fmtTime(next)}` : '（保存后按当前时刻计算）';
           })()}`,
           `有效期：${confirmSchedule.endAt === undefined ? '长期有效' : `至 ${fmtDate(confirmSchedule.endAt)}，到期自动停用`}`,
-          `工作区：${workspace.trim() || '还没选（任务必须有工作区）'}`,
+          `工作区：${
+            !workspace.trim()
+              ? '还没选（任务必须有工作区）'
+              : isWorkspaceRegistered(projects, workspace)
+                ? workspace.trim()
+                : `${workspace.trim()}（尚未添加到 Antigravity，到点将无法派发）`
+          }`,
           '提示词 = 便签正文；卡片位于「待规划 / 已完成 / 已失败」时不会触发，移回「待办」即恢复',
           '连续失败 3 次自动停用；单次执行超过 30 分钟未收尾按失败处理',
         ]}

@@ -18,6 +18,7 @@ export type ScheduleDispatchOutcome =
   | 'dispatched'
   | 'busy'
   | 'missing-workspace'
+  | 'unregistered-workspace'
   | 'no-dispatch'
   | 'dispatch-failed';
 
@@ -257,6 +258,7 @@ const OUTCOME_TEXT: Record<ScheduleDispatchOutcome, string> = {
   dispatched: '已派发',
   busy: '上一轮未结束，本轮跳过',
   'missing-workspace': '未配置工作区，未派发',
+  'unregistered-workspace': '工作区未添加到 Antigravity，未派发',
   'no-dispatch': '宿主未装配会话控制器，未派发',
   'dispatch-failed': '派发失败',
 };

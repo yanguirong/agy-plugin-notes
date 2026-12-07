@@ -180,10 +180,16 @@ export function useBoard() {
     setState((s) => ({ ...s, loading: false, error: e == null ? null : errorText(e) }));
   }, []);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (opts?: { forceProjects?: boolean }) => {
     try {
       const uiVisible = bridge.isPanelVisible();
-      applySnapshot(await bridge.rpc('bootstrap', { uiVisible, clientId: bridge.clientId }));
+      applySnapshot(
+        await bridge.rpc('bootstrap', {
+          uiVisible,
+          clientId: bridge.clientId,
+          ...(opts?.forceProjects ? { forceProjects: true } : {}),
+        }),
+      );
     } catch (e) {
       setError(e);
     }
@@ -319,7 +325,24 @@ export function useBoard() {
         try {
           const r = await bridge.rpc('dispatch_note', { id });
           upsert(noteOf(r), r?.revision);
-          if (!noteOf(r)) void reload();
+          if (!noteOf(r)) {
+            void reload({ forceProjects: true });
+          } else if (typeof r?.projectId === 'string' && r.projectId) {
+            const pid = r.projectId;
+            setState((s) => {
+              if (!s.projects.some((p) => (p.projectId || p.id) === pid)) {
+                void bridge
+                  .rpc<{ projects?: AgyProjectOption[] }>('list_projects', { force: true })
+                  .then((res) => {
+                    if (Array.isArray(res?.projects)) {
+                      setState((cur) => ({ ...cur, projects: res.projects! }));
+                    }
+                  })
+                  .catch(() => {});
+              }
+              return s;
+            });
+          }
         } catch (e) {
           if (!opts?.silent) setError(e);
           throw e;

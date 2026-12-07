@@ -12,6 +12,8 @@ export interface ProjectFilterOption {
   workspacePath: string;
   /** Known Antigravity project ID when backed by `AgyProjectOption`. */
   projectId?: string;
+  /** Whether this workspace maps to a project currently registered in Antigravity. */
+  registered: boolean;
   /** Normalized workspace keys (primary + any worktree environments). */
   matchKeys: string[];
   /** Number of notes in the active scope matching this project. */
@@ -63,6 +65,7 @@ interface MutableProjectEntry {
   baseName: string;
   workspacePath: string;
   projectId?: string;
+  registered: boolean;
   matchKeys: string[];
   count: number;
 }
@@ -123,6 +126,7 @@ export function buildProjectFilterOptions(
       baseName: leafFolderName(rawWs) || proj.name?.trim() || rawWs,
       workspacePath: rawWs,
       projectId: proj.projectId || proj.id || undefined,
+      registered: true,
       matchKeys,
       count: 0,
     };
@@ -153,6 +157,7 @@ export function buildProjectFilterOptions(
           baseName: leafFolderName(rawWs),
           workspacePath: rawWs,
           projectId: note.projectId?.trim() || undefined,
+          registered: false,
           matchKeys: [noteKey],
           count: 0,
         };
@@ -190,6 +195,7 @@ export function buildProjectFilterOptions(
     label: (draftCounts.get(label.toLowerCase()) ?? 0) > 1 ? entry.workspacePath : label,
     workspacePath: entry.workspacePath,
     ...(entry.projectId ? { projectId: entry.projectId } : {}),
+    registered: entry.registered,
     matchKeys: entry.matchKeys,
     count: entry.count,
   }));
@@ -285,6 +291,8 @@ export interface WorkspaceSelectOption {
   path: string;
   label: string;
   projectId?: string;
+  /** True when the workspace is not matched to any registered Antigravity project. */
+  unregistered?: boolean;
 }
 
 export interface WorkspaceSelectState {
@@ -345,10 +353,12 @@ export function resolveWorkspaceSelectState(
     if (matched) {
       selectedValue = matched.path;
     } else {
+      const resolvedId = resolveProjectIdForWorkspace(projects, cur) ?? undefined;
       items.push({
         path: cur,
         name: leafFolderName(cur) || cur,
         projectName: '',
+        ...(resolvedId ? { projectId: resolvedId } : {}),
       });
       selectedValue = cur;
     }
@@ -363,7 +373,7 @@ export function resolveWorkspaceSelectState(
   const options: WorkspaceSelectOption[] = items.map((it) => ({
     path: it.path,
     label: (counts.get(it.name.toLowerCase()) ?? 0) <= 1 ? it.name : parentAndLeafLabel(it.path),
-    ...(it.projectId ? { projectId: it.projectId } : {}),
+    ...(it.projectId ? { projectId: it.projectId } : { unregistered: true }),
   }));
 
   return { options, selectedValue };
@@ -433,4 +443,16 @@ export function resolveProjectIdForWorkspace(
   }
 
   return null;
+}
+
+export function isWorkspaceRegistered(
+  projects: readonly AgyProjectOption[],
+  workspace: string | undefined | null,
+  explicitProjectId?: string | null,
+): boolean {
+  const pid = explicitProjectId?.trim();
+  if (pid && projects.some((p) => (p.projectId || p.id) === pid)) {
+    return true;
+  }
+  return resolveProjectIdForWorkspace(projects, workspace) !== null;
 }

@@ -415,6 +415,140 @@ test('task-dispatch & scheduler: dispatches, rolls back on error, respects soft 
   }
 });
 
+test('task-dispatch & scheduler: strictly blocks unregistered workspace and auto-refreshes once added to AGY', async () => {
+  const tmp = makeTempDir('agy-notes-unreg-ws-');
+  try {
+    const dataDir = path.join(tmp, 'data');
+    const projectsDir = path.join(tmp, 'projects');
+    mkdirSync(projectsDir, { recursive: true });
+    writeFileSync(
+      path.join(projectsDir, 'p1.json'),
+      JSON.stringify({
+        id: 'proj-demo',
+        name: 'demo-web-app',
+        projectResources: {
+          resources: [{ folderUri: 'file:///d%3A/projects/demo-web-app' }],
+        },
+      }),
+    );
+
+    const assetStore = createAssetStore(path.join(dataDir, 'assets'));
+    const noteStore = createNoteStore({ dataDir, assetStore });
+    await noteStore.init();
+
+    const createdRequests = [];
+    const fakeLs = {
+      async getEndpoint() {
+        return {
+          addr: '127.0.0.1:58650',
+          baseUrl: 'http://127.0.0.1:58650',
+          csrfToken: 'tok',
+          isDynamic: false,
+        };
+      },
+      async callLanguageServer() {
+        return {};
+      },
+      async callConversationService() {
+        return {};
+      },
+      async listProjectIds() {
+        return [];
+      },
+      async readProject() {
+        return null;
+      },
+      async listAvailableModels() {
+        return [];
+      },
+      async createConversation(req) {
+        createdRequests.push(req);
+        return { id: `conv-${createdRequests.length}`, state: { runState: 'RUN_STATE_RUNNING' } };
+      },
+      async getConversation(id) {
+        return { id, state: { runState: 'RUN_STATE_RUNNING' } };
+      },
+      async refreshMcpServer() {},
+    };
+
+    const projectResolver = createProjectResolver({ projectsDir, platform: 'win32' });
+    // Warm project cache before adding caseH5
+    assert.equal((await projectResolver.listProjects()).length, 1);
+
+    const dispatcher = createTaskDispatcher({
+      noteStore,
+      assetStore,
+      lsClient: fakeLs,
+      projectResolver,
+    });
+
+    const now = 1_800_000_000_000;
+    const unregTask = await noteStore.create({
+      title: 'test',
+      text: 'test',
+      laneStatus: 'todo',
+      workspace: 'D:\\projects\\caseH5',
+      schedule: {
+        enabled: true,
+        mode: 'once',
+        at: now - 5_000,
+        nextAt: now - 5_000,
+      },
+    });
+
+    // 1. Direct manual dispatch MUST reject without creating an Outside-of-Project conversation
+    const blocked = await dispatcher.executeTask(unregTask.id, 'user');
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) {
+      assert.equal(blocked.reason, 'unregistered-workspace');
+      assert.match(blocked.error ?? '', /caseH5/);
+      assert.match(blocked.error ?? '', /Antigravity Projects/);
+    }
+    assert.equal(createdRequests.length, 0);
+    assert.equal(noteStore.getLease(unregTask.id), undefined);
+    assert.equal(noteStore.get(unregTask.id)?.lane?.status, 'todo');
+
+    // 2. Scheduled dispatch MUST also reject and disable once-schedule cleanly
+    const scheduler = createBackgroundScheduler({
+      dataDir,
+      noteStore,
+      taskDispatcher: dispatcher,
+      scheduleMath: { nextFireAt, isNoteScheduleDue, scheduleBlockReason, applyScheduleDispatch },
+      lsClient: fakeLs,
+      nowFn: () => now,
+      enableTimers: false,
+    });
+    await scheduler.tickSchedules(now);
+    assert.equal(createdRequests.length, 0);
+    const afterTick = noteStore.get(unregTask.id);
+    assert.equal(afterTick?.schedule?.enabled, false);
+    assert.match(afterTick?.schedule?.lastResult ?? '', /未添加到 Antigravity/);
+
+    // 3. Once user adds caseH5 to Antigravity (within 10s cache TTL), executeTask auto-refreshes and succeeds
+    writeFileSync(
+      path.join(projectsDir, 'p2.json'),
+      JSON.stringify({
+        id: 'proj-case-h5',
+        name: 'caseH5',
+        projectResources: {
+          resources: [{ folderUri: 'file:///d%3A/projects/caseH5' }],
+        },
+      }),
+    );
+
+    const dispatched = await dispatcher.executeTask(unregTask.id, 'user');
+    assert.equal(dispatched.ok, true);
+    if (dispatched.ok) {
+      assert.equal(dispatched.projectId, 'proj-case-h5');
+      assert.equal(dispatched.conversationId, 'conv-1');
+    }
+    assert.equal(createdRequests.length, 1);
+    assert.equal(createdRequests[0].projectId, 'proj-case-h5');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('mcp-tools: verifies ui:// resource, open_notes_board (<4KB), 8 notes_* tools, and notes_app_rpc', async () => {
   const tmp = makeTempDir('agy-notes-mcp-');
   try {

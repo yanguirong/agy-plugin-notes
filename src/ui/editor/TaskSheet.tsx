@@ -2,6 +2,7 @@ import type { AgyModelOption, AgyProjectOption, NoteRun, NoteSchedule, ScheduleM
 import { resolveWorkspaceSelectState } from '../../shared/project-filter';
 import {
   AlarmClock,
+  AlertTriangle,
   CalendarDays,
   ChevronRight,
   ChevronRightCircle,
@@ -146,27 +147,34 @@ export function TaskSheet({
     () => resolveWorkspaceSelectState(projects, workspace),
     [projects, workspace],
   );
+  const selectedWorkspaceOpt = useMemo(
+    () => workspaceOpts.find((opt) => opt.path === selectedWorkspace) ?? null,
+    [workspaceOpts, selectedWorkspace],
+  );
+  const workspaceUnregistered = Boolean(selectedWorkspaceOpt?.unregistered);
   const statusSelectOptions = useMemo<CustomSelectOption[]>(
     () => LANES.map((l) => ({ value: l.status, label: l.label, dot: l.dot })),
     [],
   );
-  const workspaceSelectOptions = useMemo<CustomSelectOption[]>(
-    () => [
+  const workspaceSelectOptions = useMemo<CustomSelectOption[]>(() => {
+    const firstUnregisteredIdx = workspaceOpts.findIndex((opt) => opt.unregistered);
+    return [
       {
         value: '',
         label: '请选择工作区…',
         muted: true,
         dividerAfter: workspaceOpts.length > 0,
       },
-      ...workspaceOpts.map((opt) => ({
+      ...workspaceOpts.map((opt, idx) => ({
         value: opt.path,
         label: opt.label,
-        title: opt.path,
-        icon: <Folder size={13} />,
+        title: opt.unregistered ? `${opt.path}（尚未添加到 Antigravity Projects）` : opt.path,
+        icon: opt.unregistered ? <AlertTriangle size={13} /> : <Folder size={13} />,
+        ...(opt.unregistered ? { hint: '未添加', tone: 'warn' as const } : {}),
+        ...(firstUnregisteredIdx > 0 && idx === firstUnregisteredIdx - 1 ? { dividerAfter: true } : {}),
       })),
-    ],
-    [workspaceOpts],
-  );
+    ];
+  }, [workspaceOpts]);
   const schedModeOptions = useMemo<CustomSelectOption[]>(
     () => [
       { value: 'once', label: '一次性' },
@@ -256,7 +264,15 @@ export function TaskSheet({
             type="button"
             className="btn sm"
             disabled={disabled || Boolean(actionBusy) || !workspace.trim()}
-            title={!workspace.trim() ? '请先选择工作区' : isRerun ? '重新执行' : '立即派发执行'}
+            title={
+              !workspace.trim()
+                ? '请先选择工作区'
+                : workspaceUnregistered
+                  ? '工作区尚未在 Antigravity 添加（点击将先刷新项目列表再校验）'
+                  : isRerun
+                    ? '重新执行'
+                    : '立即派发执行'
+            }
             onClick={onDispatch}
           >
             {actionBusy === 'dispatch' ? (
@@ -302,15 +318,29 @@ export function TaskSheet({
           </span>
           <CustomSelect
             ariaLabel="任务执行工作区"
-            title={selectedWorkspace || workspace || '选择任务执行工作区'}
+            title={
+              workspaceUnregistered
+                ? `${selectedWorkspace}（尚未添加到 Antigravity Projects）`
+                : selectedWorkspace || workspace || '选择任务执行工作区'
+            }
             value={selectedWorkspace}
             options={workspaceSelectOptions}
             placeholder="请选择工作区…"
             disabled={disabled}
             error={workspaceError}
+            tone={workspaceUnregistered ? 'warn' : undefined}
             onChange={(v) => onWorkspaceChange(v)}
           />
-          {workspaceError ? <span className="neFieldErr">任务必须选一个工作区才能执行</span> : null}
+          {workspaceError ? (
+            <span className="neFieldErr">任务必须选一个工作区才能执行</span>
+          ) : workspaceUnregistered ? (
+            <span
+              className="neFieldWarn"
+              title={`当前路径：${selectedWorkspace}。请先在 Antigravity 中打开该目录作为项目，或改选已有工作区`}
+            >
+              未在 Antigravity 添加，需先添加项目或重选
+            </span>
+          ) : null}
         </div>
 
         {/* 截止日期 */}

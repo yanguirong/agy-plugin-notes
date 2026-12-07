@@ -1,5 +1,6 @@
-import type { NoteRecord } from '../../shared/types';
-import { Archive, ArchiveRestore, Check, ChevronRight, Copy, Download, Folder, Pencil, Plus, Trash2, X } from 'lucide-react';
+import type { AgyProjectOption, NoteRecord } from '../../shared/types';
+import { isWorkspaceRegistered } from '../../shared/project-filter';
+import { AlertTriangle, Archive, ArchiveRestore, Check, ChevronRight, Copy, Download, Folder, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { NoteThumbnail, PinnedCornerMark, TodoBadge, hasThumb } from '../components/NoteBits';
 import { dueTone, fmtDueChip, fmtDueTitle, fmtFull, fmtRelative, fmtSnoozeTime, folderNameOf, mdSnippet } from '../components/format';
@@ -24,6 +25,7 @@ const NoteCard = memo(function NoteCard({
   enter,
   now,
   snoozedUntil,
+  projects,
   h,
 }: {
   note: NoteRecord;
@@ -31,12 +33,16 @@ const NoteCard = memo(function NoteCard({
   enter: boolean;
   now: number;
   snoozedUntil?: number;
+  projects?: AgyProjectOption[];
   h: CardHandlers;
 }) {
   const meta = colorMeta(note.color);
   const pinned = note.pinned && !note.archived;
   const snippet = useMemo(() => mdSnippet(note.text, 140), [note.text]);
   const thumb = hasThumb(note);
+  const wsUnregistered = Boolean(
+    note.workspace && projects && !isWorkspaceRegistered(projects, note.workspace, note.projectId),
+  );
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimerRef = useRef<number | null>(null);
 
@@ -106,8 +112,20 @@ const NoteCard = memo(function NoteCard({
         ) : null}
         <footer className="cardFoot">
           {note.workspace ? (
-            <span className="wallProject" title={note.workspace}>
-              <Folder size={11} aria-hidden="true" />
+            <span
+              className="wallProject"
+              data-warn={wsUnregistered || undefined}
+              title={
+                wsUnregistered
+                  ? `${note.workspace}（尚未添加到 Antigravity Projects）`
+                  : note.workspace
+              }
+            >
+              {wsUnregistered ? (
+                <AlertTriangle size={11} aria-hidden="true" />
+              ) : (
+                <Folder size={11} aria-hidden="true" />
+              )}
               <span>{folderNameOf(note.workspace)}</span>
             </span>
           ) : null}
@@ -187,6 +205,7 @@ export interface PaperWallProps {
   filtered: boolean;
   now: number;
   snoozedUntilById?: Record<string, number>;
+  projects?: AgyProjectOption[];
   active?: boolean;
   handlers: CardHandlers;
   dsh: DshStatus | null;
@@ -295,6 +314,7 @@ export function PaperWallView(p: PaperWallProps) {
                 enter={enter}
                 now={p.now}
                 snoozedUntil={p.snoozedUntilById?.[n.id]}
+                projects={p.projects}
                 h={p.handlers}
               />
             );
@@ -320,7 +340,7 @@ export function PaperWallView(p: PaperWallProps) {
               {archPresence.mounted ? (
                 <div className="wallGrid">
                   {p.archived.map((n, i) => (
-                    <NoteCard key={n.id} note={n} index={i} enter={false} now={p.now} h={p.handlers} />
+                    <NoteCard key={n.id} note={n} index={i} enter={false} now={p.now} projects={p.projects} h={p.handlers} />
                   ))}
                 </div>
               ) : null}

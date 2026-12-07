@@ -32,6 +32,7 @@ import {
   PROJECT_FILTER_ALL,
   PROJECT_FILTER_NONE,
   buildProjectFilterOptions,
+  isWorkspaceRegistered,
   matchesProjectFilter,
   normalizeWorkspacePathKey,
   resolveProjectIdForWorkspace,
@@ -488,6 +489,7 @@ test('dsh-importer reads per-record {version, record} notes and copies assets re
     });
     assert.equal(imported.imported, 1);
     assert.equal(imported.copiedAssets, 1);
+    assert.equal(imported.unmatchedWorkspaces, undefined);
 
     const notes = await store.list();
     assert.equal(notes.length, 1);
@@ -504,6 +506,34 @@ test('dsh-importer reads per-record {version, record} notes and copies assets re
     // Re-running detect reports alreadyImportedCount === 1
     const detectedAfter = await detectDshNotes(store, mockDsh);
     assert.equal(detectedAfter.alreadyImportedCount, 1);
+
+    // Unmatched DSH workspaces should be reported deduplicated without breaking import
+    await writeFile(
+      path.join(dshNotesDir, 'dsh-note-unmatched.json'),
+      JSON.stringify({
+        version: 1,
+        record: {
+          id: 'dsh-note-unmatched',
+          title: 'caseH5 task',
+          text: 'test',
+          color: 'yellow',
+          workspace: 'D:\\projects\\caseH5',
+          lane: { status: 'todo' },
+          createdAt: 1710000001000,
+          updatedAt: 1710000001000,
+        },
+      }),
+    );
+    const secondImport = await importFromDsh({
+      noteStore: store,
+      assetStore,
+      dshHome: mockDsh,
+      resolveProjectId: async (ws) => (ws.includes('demo-web-app') ? 'proj-demo' : undefined),
+    });
+    assert.deepEqual(secondImport.unmatchedWorkspaces, ['D:\\projects\\caseH5']);
+    const unmatchedNote = store.get('dsh-note-unmatched');
+    assert.equal(unmatchedNote?.workspace, 'D:\\projects\\caseH5');
+    assert.equal(unmatchedNote?.projectId, undefined);
   });
 });
 
@@ -655,16 +685,51 @@ test('project-filter: resolveWorkspaceSelectState preserves exact select invaria
     assert.ok(res.options.some((o) => o.path === res.selectedValue));
   }
 
-  // Ambiguous bare name falls back to its own selectable option rather than empty placeholder
+  // Ambiguous bare name falls back to its own selectable option and is flagged unregistered
   const ambiguous = resolveWorkspaceSelectState(projects, 'api');
   assert.equal(ambiguous.selectedValue, 'api');
-  assert.ok(ambiguous.options.some((o) => o.path === 'api'));
+  const ambiguousOpt = ambiguous.options.find((o) => o.path === 'api');
+  assert.ok(ambiguousOpt);
+  assert.equal(ambiguousOpt?.unregistered, true);
 
-  // Subfolder & worktree paths stay selectable and still resolve parent projectId
+  // Unregistered directory path (e.g. DSH-imported caseH5) is explicitly marked unregistered
+  const unreg = resolveWorkspaceSelectState(projects, 'D:\\projects\\caseH5');
+  assert.equal(unreg.selectedValue, 'D:\\projects\\caseH5');
+  const unregOpt = unreg.options.find((o) => o.path === 'D:\\projects\\caseH5');
+  assert.ok(unregOpt);
+  assert.equal(unregOpt?.unregistered, true);
+  assert.equal(unregOpt?.projectId, undefined);
+  assert.equal(isWorkspaceRegistered(projects, 'D:\\projects\\caseH5'), false);
+  assert.equal(isWorkspaceRegistered(projects, 'D:\\projects\\caseH5', 'stale-project-id'), false);
+
+  // Subfolder & worktree paths stay selectable, resolve parent projectId, and are NOT marked unregistered
   const sub = resolveWorkspaceSelectState(projects, 'D:\\Development\\Projects\\agy-plugin-notes\\src\\ui');
   assert.equal(sub.selectedValue, 'D:\\Development\\Projects\\agy-plugin-notes\\src\\ui');
-  assert.ok(sub.options.some((o) => o.path === sub.selectedValue));
+  const subOpt = sub.options.find((o) => o.path === sub.selectedValue);
+  assert.ok(subOpt);
+  assert.equal(subOpt?.projectId, 'proj-notes');
+  assert.equal(subOpt?.unregistered, undefined);
   assert.equal(resolveProjectIdForWorkspace(projects, sub.selectedValue), 'proj-notes');
+  assert.equal(isWorkspaceRegistered(projects, sub.selectedValue), true);
+  assert.equal(isWorkspaceRegistered(projects, 'c:/worktrees/notes-wt/'), true);
+
+  // buildProjectFilterOptions distinguishes registered AGY projects from unregistered note-only workspaces
+  const filterRes = buildProjectFilterOptions(projects, [
+    {
+      id: 'n-unreg',
+      title: 'caseH5',
+      text: '',
+      pinned: false,
+      archived: false,
+      color: 'yellow',
+      origin: 'user',
+      workspace: 'D:\\projects\\caseH5',
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ]);
+  assert.equal(filterRes.options.find((o) => o.projectId === 'proj-notes')?.registered, true);
+  assert.equal(filterRes.options.find((o) => o.workspacePath === 'D:\\projects\\caseH5')?.registered, false);
 
   assert.equal(resolveProjectIdForWorkspace(projects, 'c:/worktrees/notes-wt/'), 'proj-notes');
   assert.equal(resolveProjectIdForWorkspace(projects, 'd:\\Development\\Projects\\agy-plugin-notes'), 'proj-notes');

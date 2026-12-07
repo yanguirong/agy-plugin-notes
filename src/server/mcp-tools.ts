@@ -279,7 +279,7 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           clientId: typeof payload.clientId === 'string' ? payload.clientId : undefined,
         });
         const [projects, models, dshStatus, settings, webdavStatus, updateNotice] = await Promise.all([
-          projectResolver.listProjects().catch(() => []),
+          projectResolver.listProjects({ forceRefresh: Boolean(payload.forceProjects) }).catch(() => []),
           listModelsSafe(),
           dshImporter.detect().catch(
             (): DshDetectResult => ({
