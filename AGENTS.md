@@ -97,8 +97,8 @@
    - 按变更性质递增 `MAJOR.MINOR.PATCH`，在发版准备 PR 中**同时更新** `package.json`、`plugin.json` 的 `"version"` 字段以及 `CHANGELOG.md` 对应版本章节。
    - 本地执行 `pnpm run pack:release` 与 `pnpm run release:notes` 校验打包及 `release/RELEASE_NOTES.md` 输出无误后，先走第 3 节 PR 流程合入 `main`。
 2. **`CHANGELOG.md` 编写规范（面向终端用户）**：
-   - 标题格式为 `## X.Y.Z - YYYY-MM-DD`，按 `### 新功能` / `### 改进` / `### 修复` 分类。
-   - 每条采用 **「`- **一句话核心结论。** 具体影响与口径说明`」** 结构，并在末尾附 `### 验证情况` 如实交代自动化测试与宿主真机实测覆盖边界。
+   - 标题格式为 `## X.Y.Z - YYYY-MM-DD`，按 `### 新功能` / `### 改进` / `### 修复` 分类（不附加 `### 验证情况`，工程验证记录统一留在 PR 正文的 `Verification` 表中）。
+   - 每条采用 **「`- **一句话核心结论。** 必要时补一句使用方式或影响范围`」** 结构，说人话、3 秒可扫读；**不写内部实现细节**（函数/字段名、缓存/轮询机制、测试条数等），仅在变更影响外部可见契约、用户配置或破坏性升级迁移时说明。
    - **严禁在 `CHANGELOG.md` 中使用仓库相对路径 Markdown 链接**（在 GitHub Releases 页面会解析为 404），文件路径统一用反引号包裹（如 `` `docs/...` ``）或使用完整 HTTPS URL。
 3. **打标与触发 CD 发布**（须获用户明确授权后执行）：
    - 确认本地已切回最新 `main`（`git switch main && git pull --ff-only -p`）且版本号修改已合入后，创建**附注标签（Annotated Tag）**并显式推送：
