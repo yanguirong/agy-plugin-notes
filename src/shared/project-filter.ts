@@ -1,7 +1,8 @@
+import { NO_WORKSPACE_VALUE, isNoWorkspace } from './constants';
 import type { AgyProjectOption, NoteRecord } from './types';
 
 export const PROJECT_FILTER_ALL = '';
-export const PROJECT_FILTER_NONE = '__none__';
+export const PROJECT_FILTER_NONE = NO_WORKSPACE_VALUE;
 
 export interface ProjectFilterOption {
   /** Stable normalized key (primary workspace path key). */
@@ -74,6 +75,7 @@ function findMatchingEntry(
   note: NoteRecord,
   entries: readonly MutableProjectEntry[],
 ): MutableProjectEntry | null {
+  if (isNoWorkspace(note.workspace)) return null;
   const pid = note.projectId?.trim();
   if (pid) {
     const byId = entries.find((e) => e.projectId === pid);
@@ -148,7 +150,7 @@ export function buildProjectFilterOptions(
     }
 
     const rawWs = note.workspace?.trim() ?? '';
-    const noteKey = normalizeWorkspacePathKey(rawWs);
+    const noteKey = isNoWorkspace(rawWs) ? '' : normalizeWorkspacePathKey(rawWs);
     if (noteKey) {
       let extra = byValue.get(noteKey);
       if (!extra) {
@@ -212,8 +214,9 @@ export function resolveNoteProjectKey(
   note: NoteRecord,
   options: readonly ProjectFilterOption[],
 ): string {
-  const pid = note.projectId?.trim();
   const rawWs = note.workspace?.trim();
+  if (isNoWorkspace(rawWs)) return PROJECT_FILTER_NONE;
+  const pid = note.projectId?.trim();
   if (!pid && !rawWs) return PROJECT_FILTER_NONE;
 
   if (pid) {
@@ -337,7 +340,9 @@ export function resolveWorkspaceSelectState(
   const cur = (currentWorkspace ?? '').trim();
   let selectedValue = '';
 
-  if (cur) {
+  if (isNoWorkspace(cur)) {
+    selectedValue = NO_WORKSPACE_VALUE;
+  } else if (cur) {
     const curKey = normalizeWorkspacePathKey(cur);
     let matched = byKey.get(curKey);
     if (!matched && !/[\\/:]/u.test(cur)) {
@@ -404,7 +409,7 @@ export function resolveProjectIdForWorkspace(
   workspace: string | undefined | null,
 ): string | null {
   const cur = (workspace ?? '').trim();
-  if (!cur) return null;
+  if (!cur || isNoWorkspace(cur)) return null;
   const curKey = normalizeWorkspacePathKey(cur);
   if (!curKey) return null;
 
@@ -450,6 +455,7 @@ export function isWorkspaceRegistered(
   workspace: string | undefined | null,
   explicitProjectId?: string | null,
 ): boolean {
+  if (isNoWorkspace(workspace)) return false;
   const pid = explicitProjectId?.trim();
   if (pid && projects.some((p) => (p.projectId || p.id) === pid)) {
     return true;

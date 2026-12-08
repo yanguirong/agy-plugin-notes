@@ -1,4 +1,5 @@
 import type { AgyModelOption, AgyProjectOption, NoteRun, NoteSchedule, ScheduleMode, TaskStatus } from '../../shared/types';
+import { NO_WORKSPACE_LABEL, NO_WORKSPACE_VALUE, isNoWorkspace } from '../../shared/constants';
 import { resolveWorkspaceSelectState } from '../../shared/project-filter';
 import {
   AlarmClock,
@@ -7,6 +8,7 @@ import {
   ChevronRight,
   ChevronRightCircle,
   Folder,
+  FolderX,
   Loader2,
   Play,
   RefreshCw,
@@ -151,6 +153,7 @@ export function TaskSheet({
     () => workspaceOpts.find((opt) => opt.path === selectedWorkspace) ?? null,
     [workspaceOpts, selectedWorkspace],
   );
+  const workspaceIsNone = isNoWorkspace(selectedWorkspace);
   const workspaceUnregistered = Boolean(selectedWorkspaceOpt?.unregistered);
   const statusSelectOptions = useMemo<CustomSelectOption[]>(
     () => LANES.map((l) => ({ value: l.status, label: l.label, dot: l.dot })),
@@ -163,6 +166,13 @@ export function TaskSheet({
         value: '',
         label: '请选择工作区…',
         muted: true,
+        dividerAfter: true,
+      },
+      {
+        value: NO_WORKSPACE_VALUE,
+        label: NO_WORKSPACE_LABEL,
+        title: '无工作区（No Project）· 在全局对话中执行，不绑定具体项目目录',
+        icon: <FolderX size={13} />,
         dividerAfter: workspaceOpts.length > 0,
       },
       ...workspaceOpts.map((opt, idx) => ({
@@ -266,12 +276,16 @@ export function TaskSheet({
             disabled={disabled || Boolean(actionBusy) || !workspace.trim()}
             title={
               !workspace.trim()
-                ? '请先选择工作区'
-                : workspaceUnregistered
-                  ? '工作区尚未在 Antigravity 添加（点击将先刷新项目列表再校验）'
-                  : isRerun
-                    ? '重新执行'
-                    : '立即派发执行'
+                ? '请先选择工作区或设为「无工作区」'
+                : workspaceIsNone
+                  ? isRerun
+                    ? '在无工作区（No Project）会话中重新执行'
+                    : '在无工作区（No Project）会话中立即执行'
+                  : workspaceUnregistered
+                    ? '工作区尚未在 Antigravity 添加（点击将先刷新项目列表再校验）'
+                    : isRerun
+                      ? '重新执行'
+                      : '立即派发执行'
             }
             onClick={onDispatch}
           >
@@ -319,9 +333,11 @@ export function TaskSheet({
           <CustomSelect
             ariaLabel="任务执行工作区"
             title={
-              workspaceUnregistered
-                ? `${selectedWorkspace}（尚未添加到 Antigravity Projects）`
-                : selectedWorkspace || workspace || '选择任务执行工作区'
+              workspaceIsNone
+                ? '无工作区（No Project）· 在全局对话中执行，不绑定具体项目目录'
+                : workspaceUnregistered
+                  ? `${selectedWorkspace}（尚未添加到 Antigravity Projects）`
+                  : selectedWorkspace || workspace || '选择任务执行工作区'
             }
             value={selectedWorkspace}
             options={workspaceSelectOptions}
@@ -332,7 +348,7 @@ export function TaskSheet({
             onChange={(v) => onWorkspaceChange(v)}
           />
           {workspaceError ? (
-            <span className="neFieldErr">任务必须选一个工作区才能执行</span>
+            <span className="neFieldErr">请选择工作区或设为「无工作区」</span>
           ) : workspaceUnregistered ? (
             <span
               className="neFieldWarn"

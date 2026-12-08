@@ -7,11 +7,13 @@ import {
   APP_RESOURCE_URI,
   DUE_REMINDER_SNOOZE_MS,
   MODEL_FALLBACK_OPTIONS,
+  NO_WORKSPACE_VALUE,
   NOTE_COLORS,
   PLUGIN_DISPLAY_NAME,
   PLUGIN_NAME,
   PLUGIN_VERSION,
   TASK_STATUSES,
+  isNoWorkspace,
   isTaskStatus,
 } from '../shared/constants';
 import { normalizeDueReminderConfig } from '../shared/due-reminder';
@@ -852,7 +854,7 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
           : notes
               .map(
                 (n) =>
-                  `- ${n.id} · ${n.title || '(untitled)'}${n.archived ? ' · archived' : ''}${n.pinned ? ' · pinned' : ''}${n.lane ? ` · task:${n.lane.status}` : ''}${n.workspace ? ` · ws:${path.basename(n.workspace.replace(/[\\/]+$/u, '')) || n.workspace}` : ''} · ${n.color}`,
+                  `- ${n.id} · ${n.title || '(untitled)'}${n.archived ? ' · archived' : ''}${n.pinned ? ' · pinned' : ''}${n.lane ? ` · task:${n.lane.status}` : ''}${n.workspace ? ` · ws:${isNoWorkspace(n.workspace) ? 'none' : path.basename(n.workspace.replace(/[\\/]+$/u, '')) || n.workspace}` : ''} · ${n.color}`,
               )
               .join('\n');
       return jsonToolSuccess(text, { notes });
@@ -893,7 +895,10 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
           .describe('Optional Kanban status to create this note as a task note'),
         dueAt: z.number().optional().describe('Optional due date/time (epoch ms)'),
         dueHasTime: z.boolean().optional().describe('Whether dueAt includes an explicit HH:MM time'),
-        workspace: z.string().optional().describe('Optional workspace path for task notes'),
+        workspace: z
+          .string()
+          .optional()
+          .describe('Optional workspace path for task notes (pass "__none__" for a no-workspace / No Project task)'),
       },
       _meta: { ui: { visibility: ['model', 'app'] } },
     },
@@ -901,7 +906,9 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
       let workspace = args.workspace?.trim() || undefined;
       let projectId: string | undefined;
       let lane: NoteLane | undefined;
-      if (workspace) {
+      if (isNoWorkspace(workspace)) {
+        workspace = args.laneStatus ? NO_WORKSPACE_VALUE : undefined;
+      } else if (workspace) {
         const resolved = await projectResolver.resolveWorkspaceToProject(workspace).catch(() => null);
         if (resolved?.matchedProject) {
           workspace = resolved.workspacePath || resolved.matchedProject.workspacePath;
@@ -1064,9 +1071,9 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
   server.registerTool(
     'notes_task_dispatch',
     {
-      title: '派发便签任务到工作区会话',
+      title: '派发便签任务到后台会话',
       description:
-        'Dispatch a task note to execute in a background Antigravity conversation inside its bound project workspace.',
+        'Dispatch a task note to execute in a background Antigravity conversation (in its bound project workspace, or No Project when workspace is "__none__").',
       inputSchema: {
         note_id: z.string().min(1).describe('Task note ID to dispatch'),
       },

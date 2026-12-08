@@ -1,4 +1,5 @@
 import type { AgyProjectOption, NoteRecord } from '../../shared/types';
+import { isNoWorkspace } from '../../shared/constants';
 import { isWorkspaceRegistered } from '../../shared/project-filter';
 import { AlertTriangle, Archive, ArchiveRestore, Check, ChevronRight, Copy, Download, Folder, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
@@ -40,8 +41,9 @@ const NoteCard = memo(function NoteCard({
   const pinned = note.pinned && !note.archived;
   const snippet = useMemo(() => mdSnippet(note.text, 140), [note.text]);
   const thumb = hasThumb(note);
+  const hasWorkspace = Boolean(note.workspace && !isNoWorkspace(note.workspace));
   const wsUnregistered = Boolean(
-    note.workspace && projects && !isWorkspaceRegistered(projects, note.workspace, note.projectId),
+    hasWorkspace && projects && !isWorkspaceRegistered(projects, note.workspace, note.projectId),
   );
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimerRef = useRef<number | null>(null);
@@ -111,7 +113,7 @@ const NoteCard = memo(function NoteCard({
           <p className="snippet is-empty">（无正文）</p>
         ) : null}
         <footer className="cardFoot">
-          {note.workspace ? (
+          {hasWorkspace ? (
             <span
               className="wallProject"
               data-warn={wsUnregistered || undefined}

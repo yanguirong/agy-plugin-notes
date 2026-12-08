@@ -1,5 +1,5 @@
 import type { NoteColor, NoteRecord, TaskStatus } from '../shared/types';
-import { PLUGIN_DISPLAY_NAME } from '../shared/constants';
+import { NO_WORKSPACE_VALUE, PLUGIN_DISPLAY_NAME } from '../shared/constants';
 import {
   collectDueReminderItems,
   computeNextDueReminderWakeup,
@@ -20,6 +20,7 @@ import {
   ChevronDown,
   Columns3,
   Folder,
+  FolderX,
   HelpCircle,
   LayoutGrid,
   Plus,
@@ -334,15 +335,7 @@ export default function App() {
     [state.projects, state.notes, view],
   );
 
-  const hasAnyUnbound = useMemo(
-    () =>
-      state.notes.some((n) => {
-        if (view === 'wall' && n.lane) return false;
-        if (view === 'kanban' && !n.lane) return false;
-        return !n.workspace?.trim() && !n.projectId?.trim();
-      }),
-    [state.notes, view],
-  );
+  const unboundFilterLabel = view === 'kanban' ? '无工作区' : '未关联项目';
 
   const activeProjectOption = useMemo(
     () => projectFilterData.options.find((o) => o.value === projectFilter) ?? null,
@@ -351,9 +344,9 @@ export default function App() {
 
   const activeProjectLabel = useMemo(() => {
     if (!projectFilter) return '全部项目';
-    if (projectFilter === PROJECT_FILTER_NONE) return '未关联项目';
+    if (projectFilter === PROJECT_FILTER_NONE) return unboundFilterLabel;
     return activeProjectOption?.label ?? (folderNameOf(projectFilter) || projectFilter);
-  }, [projectFilter, activeProjectOption]);
+  }, [projectFilter, activeProjectOption, unboundFilterLabel]);
 
   // Sync host launch arguments (`open_notes_board` or `?view=...`).
   useEffect(() => {
@@ -480,9 +473,13 @@ export default function App() {
       void api.refreshProjects();
       void api.refreshModels();
       const filteredWorkspace =
-        projectFilter && projectFilter !== PROJECT_FILTER_NONE
-          ? activeProjectOption?.workspacePath ?? ''
-          : '';
+        projectFilter === PROJECT_FILTER_NONE
+          ? taskStatus
+            ? NO_WORKSPACE_VALUE
+            : ''
+          : projectFilter
+            ? activeProjectOption?.workspacePath ?? ''
+            : '';
       setEditor({
         open: true,
         mode: 'create',
@@ -648,8 +645,6 @@ export default function App() {
   const tabIndex = Math.max(0, VIEW_TABS.findIndex((t) => t.id === view));
   const isWallFiltered = isViewFiltered(viewFilters.wall);
   const isKanbanFiltered = isViewFiltered(viewFilters.kanban);
-  const showUnboundOption =
-    projectFilterData.unboundCount > 0 || hasAnyUnbound || projectFilter === PROJECT_FILTER_NONE;
   const displayToast = toast ?? lastToastRef.current;
   const displayError = state.error ?? lastErrorRef.current;
 
@@ -785,7 +780,11 @@ export default function App() {
                 });
               }}
             >
-              <Folder size={13} aria-hidden="true" />
+              {projectFilter === PROJECT_FILTER_NONE ? (
+                <FolderX size={13} aria-hidden="true" />
+              ) : (
+                <Folder size={13} aria-hidden="true" />
+              )}
               <span className="projectFilterLabel">{activeProjectLabel}</span>
               {!projectFilter ? (
                 <ChevronDown size={13} className="projectChevron" aria-hidden="true" />
@@ -834,6 +833,28 @@ export default function App() {
                     data-visible={projectFilter === PROJECT_FILTER_ALL}
                   />
                 </button>
+                <div className="projectPopoverSep" role="separator" />
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={projectFilter === PROJECT_FILTER_NONE}
+                  className="projectOption"
+                  data-empty={projectFilterData.unboundCount === 0}
+                  onClick={() => {
+                    setProjectFilter(PROJECT_FILTER_NONE);
+                    setProjectOpen(false);
+                  }}
+                >
+                  <FolderX size={13} aria-hidden="true" className="projectOptionIcon is-muted" />
+                  <span className="projectOptionName">{unboundFilterLabel}</span>
+                  <span className="projectOptionCount">{projectFilterData.unboundCount}</span>
+                  <Check
+                    size={13}
+                    aria-hidden="true"
+                    className="projectOptionCheck"
+                    data-visible={projectFilter === PROJECT_FILTER_NONE}
+                  />
+                </button>
                 {projectFilterData.options.length > 0 ? (
                   <>
                     <div className="projectPopoverSep" role="separator" />
@@ -873,32 +894,6 @@ export default function App() {
                 ) : (
                   <div className="projectEmptyHint">暂无已识别项目</div>
                 )}
-                {showUnboundOption ? (
-                  <>
-                    <div className="projectPopoverSep" role="separator" />
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={projectFilter === PROJECT_FILTER_NONE}
-                      className="projectOption"
-                      data-empty={projectFilterData.unboundCount === 0}
-                      onClick={() => {
-                        setProjectFilter(PROJECT_FILTER_NONE);
-                        setProjectOpen(false);
-                      }}
-                    >
-                      <Folder size={13} aria-hidden="true" className="projectOptionIcon is-muted" />
-                      <span className="projectOptionName">未关联项目</span>
-                      <span className="projectOptionCount">{projectFilterData.unboundCount}</span>
-                      <Check
-                        size={13}
-                        aria-hidden="true"
-                        className="projectOptionCheck"
-                        data-visible={projectFilter === PROJECT_FILTER_NONE}
-                      />
-                    </button>
-                  </>
-                ) : null}
               </div>
             </div>
           ) : null}

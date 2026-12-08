@@ -6,6 +6,7 @@ import {
   DEFAULT_WEBDAV_INTERVAL_MIN,
   DEFAULT_WEBDAV_KEEP,
   DEFAULT_WEBDAV_PATH,
+  isNoWorkspace,
   isTaskStatus,
   normalizeNoteColor,
 } from '../shared/constants';
@@ -96,6 +97,15 @@ function sanitizeNote(raw: any): NoteRecord | null {
         }
       : undefined;
 
+  const rawWorkspace = typeof raw.workspace === 'string' && raw.workspace.trim() ? raw.workspace.trim() : undefined;
+  const workspace = rawWorkspace && (!lane && isNoWorkspace(rawWorkspace) ? undefined : rawWorkspace);
+  const noWs = isNoWorkspace(workspace);
+  if (lane && noWs && lane.environmentId) {
+    delete lane.environmentId;
+  }
+  const projectId =
+    !noWs && typeof raw.projectId === 'string' && raw.projectId.trim() ? raw.projectId.trim() : undefined;
+
   return {
     id: raw.id,
     title: typeof raw.title === 'string' ? raw.title : DEFAULT_NOTE_TITLE,
@@ -110,8 +120,8 @@ function sanitizeNote(raw: any): NoteRecord | null {
       ? { dueHasTime: true }
       : {}),
     ...(lane && raw.schedule && typeof raw.schedule === 'object' ? { schedule: raw.schedule } : {}),
-    ...(typeof raw.workspace === 'string' && raw.workspace.trim() ? { workspace: raw.workspace.trim() } : {}),
-    ...(typeof raw.projectId === 'string' && raw.projectId.trim() ? { projectId: raw.projectId.trim() } : {}),
+    ...(workspace ? { workspace } : {}),
+    ...(projectId ? { projectId } : {}),
     createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
   };
@@ -390,8 +400,13 @@ export function createNoteStore(deps: { dataDir: string; assetStore?: AssetStore
       const schedule =
         lane && input.schedule !== undefined ? normalizeSchedule(input.schedule, now) : undefined;
 
-      const workspace = input.workspace?.trim();
-      const projectId = input.projectId?.trim();
+      const rawWorkspace = input.workspace?.trim();
+      const workspace = rawWorkspace && (!lane && isNoWorkspace(rawWorkspace) ? undefined : rawWorkspace);
+      const noWs = isNoWorkspace(workspace);
+      if (lane && noWs && lane.environmentId) {
+        delete lane.environmentId;
+      }
+      const projectId = noWs ? undefined : input.projectId?.trim();
 
       const note: NoteRecord = {
         id: input.id?.trim() || randomUUID(),
@@ -487,15 +502,22 @@ export function createNoteStore(deps: { dataDir: string; assetStore?: AssetStore
         shouldRevokeLease = true;
       }
 
-      const workspace =
+      const rawWorkspace =
         patch.workspace === undefined
           ? current.workspace
           : patch.workspace === null || patch.workspace.trim() === ''
             ? undefined
             : patch.workspace.trim();
+      const workspace = rawWorkspace && (!nextLane && isNoWorkspace(rawWorkspace) ? undefined : rawWorkspace);
+      const noWs = isNoWorkspace(workspace);
+      if (nextLane && noWs && nextLane.environmentId) {
+        nextLane = { ...nextLane };
+        delete nextLane.environmentId;
+      }
 
-      const projectId =
-        patch.projectId === undefined
+      const projectId = noWs
+        ? undefined
+        : patch.projectId === undefined
           ? current.projectId
           : patch.projectId === null || patch.projectId.trim() === ''
             ? undefined

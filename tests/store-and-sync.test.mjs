@@ -28,6 +28,7 @@ import {
   scheduleBlockReason,
 } from '../src/server/schedule.ts';
 import { createWebdavSync, maxUpdatedAt } from '../src/server/webdav-sync.ts';
+import { NO_WORKSPACE_VALUE } from '../src/shared/constants.ts';
 import {
   PROJECT_FILTER_ALL,
   PROJECT_FILTER_NONE,
@@ -35,6 +36,7 @@ import {
   isWorkspaceRegistered,
   matchesProjectFilter,
   normalizeWorkspacePathKey,
+  resolveDefaultTaskWorkspace,
   resolveProjectIdForWorkspace,
   resolveWorkspaceFilterInput,
   resolveWorkspaceSelectState,
@@ -753,4 +755,94 @@ test('tokens: formats Settings host default and Editor inherited default model l
   assert.equal(formatDefaultModelOptionLabel(undefined, models), '默认（跟随宿主）');
   assert.equal(formatDefaultModelOptionLabel('pro', []), '默认（Pro）');
   assert.equal(formatDefaultModelOptionLabel('MODEL_LEGACY_X', models), '默认（MODEL_LEGACY_X）');
+});
+
+test('no-workspace: project-filter and note-store keep NO_WORKSPACE_VALUE clean and bucketed under unbound', async () => {
+  const projects = [
+    {
+      id: 'proj-notes',
+      projectId: 'proj-notes',
+      name: 'agy-plugin-notes',
+      workspacePath: 'D:\\Development\\Projects\\agy-plugin-notes',
+    },
+  ];
+
+  // Select state preserves NO_WORKSPACE_VALUE without injecting an unregistered option
+  const sel = resolveWorkspaceSelectState(projects, NO_WORKSPACE_VALUE);
+  assert.equal(sel.selectedValue, NO_WORKSPACE_VALUE);
+  assert.equal(sel.options.length, 1);
+  assert.equal(sel.options.some((o) => o.path === NO_WORKSPACE_VALUE), false);
+  assert.equal(resolveDefaultTaskWorkspace(projects, NO_WORKSPACE_VALUE), NO_WORKSPACE_VALUE);
+  assert.equal(resolveProjectIdForWorkspace(projects, NO_WORKSPACE_VALUE), null);
+  assert.equal(isWorkspaceRegistered(projects, NO_WORKSPACE_VALUE), false);
+
+  // Filter options group no-workspace tasks under unboundCount rather than a bogus project entry
+  const noWsTask = {
+    id: 't-none',
+    title: 'Daily digest',
+    text: '',
+    pinned: false,
+    archived: false,
+    color: 'blue',
+    origin: 'user',
+    lane: { status: 'todo' },
+    workspace: NO_WORKSPACE_VALUE,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const projectTask = {
+    id: 't-proj',
+    title: 'Fix bug',
+    text: '',
+    pinned: false,
+    archived: false,
+    color: 'yellow',
+    origin: 'user',
+    lane: { status: 'todo' },
+    workspace: 'D:\\Development\\Projects\\agy-plugin-notes',
+    projectId: 'proj-notes',
+    createdAt: 2,
+    updatedAt: 2,
+  };
+  const kanbanScope = buildProjectFilterOptions(projects, [noWsTask, projectTask], (n) => !n.archived && Boolean(n.lane));
+  assert.equal(kanbanScope.options.length, 1);
+  assert.equal(kanbanScope.unboundCount, 1);
+  assert.equal(kanbanScope.totalCount, 2);
+  assert.equal(matchesProjectFilter(noWsTask, PROJECT_FILTER_NONE, kanbanScope.options), true);
+  assert.equal(matchesProjectFilter(noWsTask, kanbanScope.options[0].value, kanbanScope.options), false);
+  assert.equal(matchesProjectFilter(projectTask, PROJECT_FILTER_NONE, kanbanScope.options), false);
+
+  // NoteStore enforces clean invariants: tasks preserve '__none__' without stale projectId/environmentId;
+  // plain notes strip '__none__' cleanly.
+  await withTempDir(async (dir) => {
+    const store = createNoteStore({ dataDir: dir });
+    await store.init();
+
+    const plain = await store.create({
+      title: 'Plain memo',
+      text: 'body',
+      workspace: NO_WORKSPACE_VALUE,
+    });
+    assert.equal(plain.workspace, undefined);
+
+    const task = await store.create({
+      title: 'Research task',
+      text: 'Summarize news',
+      lane: { status: 'todo', environmentId: 'env-old' },
+      workspace: 'D:\\Development\\Projects\\agy-plugin-notes',
+      projectId: 'proj-notes',
+    });
+    assert.equal(task.projectId, 'proj-notes');
+    assert.equal(task.lane?.environmentId, 'env-old');
+
+    const switched = await store.update(task.id, { workspace: NO_WORKSPACE_VALUE });
+    assert.equal(switched?.workspace, NO_WORKSPACE_VALUE);
+    assert.equal(switched?.projectId, undefined);
+    assert.equal(switched?.lane?.environmentId, undefined);
+
+    // Turning a no-workspace task back into a plain note clears the sentinel
+    const demoted = await store.update(task.id, { lane: { clear: true } });
+    assert.equal(demoted?.lane, undefined);
+    assert.equal(demoted?.workspace, undefined);
+  });
 });

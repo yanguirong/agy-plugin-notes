@@ -1,4 +1,5 @@
 import type { AgyProjectOption, NoteRecord, TaskStatus } from '../../shared/types';
+import { NO_WORKSPACE_LABEL, isNoWorkspace } from '../../shared/constants';
 import { isWorkspaceRegistered } from '../../shared/project-filter';
 import {
   AlarmClock,
@@ -10,6 +11,7 @@ import {
   ChevronRight,
   Clock,
   Folder,
+  FolderX,
   Loader2,
   Pencil,
   Play,
@@ -161,8 +163,9 @@ const TaskLaneCard = memo(function TaskLaneCard({
   const snippet = useMemo(() => (compact ? '' : mdSnippet(note.text, 100)), [compact, note.text]);
   const summaryPlain = useMemo(() => (!compact && run?.summary ? mdToPlainText(run.summary) : ''), [compact, run?.summary]);
   const streak = schedule?.failureStreak ?? 0;
+  const noWorkspace = isNoWorkspace(note.workspace);
   const wsUnregistered = Boolean(
-    note.workspace && projects && !isWorkspaceRegistered(projects, note.workspace, note.projectId),
+    note.workspace && !noWorkspace && projects && !isWorkspaceRegistered(projects, note.workspace, note.projectId),
   );
   const isResetting = busyAction === 'reset' || resetting;
   const busy = busyAction !== null || resetting;
@@ -299,7 +302,12 @@ const TaskLaneCard = memo(function TaskLaneCard({
                 <span>{scheduleText}</span>
               </button>
             ) : null}
-            {note.workspace ? (
+            {noWorkspace ? (
+              <span className="chip" data-tone="muted" title="无工作区（No Project）· 在全局对话中执行">
+                <FolderX size={11} aria-hidden="true" />
+                <span>{NO_WORKSPACE_LABEL}</span>
+              </span>
+            ) : note.workspace ? (
               wsUnregistered ? (
                 <span
                   className="chip"
@@ -371,10 +379,12 @@ const TaskLaneCard = memo(function TaskLaneCard({
                 disabled={busy || !note.workspace}
                 title={
                   !note.workspace
-                    ? '先设置工作区'
-                    : wsUnregistered
-                      ? '工作区尚未在 Antigravity 添加（点击将先刷新项目列表再校验）'
-                      : '重跑'
+                    ? '先选择工作区或设为「无工作区」'
+                    : noWorkspace
+                      ? '在无工作区（No Project）会话中重跑'
+                      : wsUnregistered
+                        ? '工作区尚未在 Antigravity 添加（点击将先刷新项目列表再校验）'
+                        : '重跑'
                 }
                 onClick={() => act('dispatch', () => h.dispatch(note))}
               >
@@ -393,10 +403,12 @@ const TaskLaneCard = memo(function TaskLaneCard({
                 disabled={busy || !note.workspace}
                 title={
                   !note.workspace
-                    ? '先设置工作区'
-                    : wsUnregistered
-                      ? '工作区尚未在 Antigravity 添加（点击将先刷新项目列表再校验）'
-                      : '执行'
+                    ? '先选择工作区或设为「无工作区」'
+                    : noWorkspace
+                      ? '在无工作区（No Project）会话中执行'
+                      : wsUnregistered
+                        ? '工作区尚未在 Antigravity 添加（点击将先刷新项目列表再校验）'
+                        : '执行'
                 }
                 onClick={() => act('dispatch', () => h.dispatch(note))}
               >
@@ -769,7 +781,12 @@ export function KanbanView({
                             {n.lane ? <TaskBadge status={n.lane.status} /> : null}
                           </div>
                           <div className="kanbanArchiveMeta">
-                            {n.workspace ? (
+                            {isNoWorkspace(n.workspace) ? (
+                              <span className="wallProject" title="无工作区（No Project）">
+                                <FolderX size={11} aria-hidden="true" />
+                                <span>{NO_WORKSPACE_LABEL}</span>
+                              </span>
+                            ) : n.workspace ? (
                               <span className="wallProject" title={n.workspace}>
                                 <Folder size={11} aria-hidden="true" />
                                 <span>{folderNameOf(n.workspace)}</span>

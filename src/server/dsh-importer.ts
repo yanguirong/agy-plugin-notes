@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_NOTE_TITLE, isTaskStatus, normalizeNoteColor } from '../shared/constants';
+import { DEFAULT_NOTE_TITLE, isNoWorkspace, isTaskStatus, normalizeNoteColor } from '../shared/constants';
 import type { DshDetectResult, DshImportResult, NoteLane, NoteRecord } from '../shared/types';
 import type { AssetStore } from './asset-store';
 import type { NoteStore } from './note-store';
@@ -175,7 +175,7 @@ export async function importFromDsh(deps: {
   const unmatchedSeen = new Set<string>();
   const unmatchedWorkspaces: string[] = [];
   for (const rec of rawRecords) {
-    if (rec.workspace && !rec.projectId && deps.resolveProjectId) {
+    if (rec.workspace && !isNoWorkspace(rec.workspace) && !rec.projectId && deps.resolveProjectId) {
       const projectId = await deps.resolveProjectId(rec.workspace).catch(() => undefined);
       if (projectId) {
         enrichedRecords.push({ ...rec, projectId });

@@ -4,6 +4,7 @@ import {
   NOTE_ASSET_PREFIX,
   NOTE_FILE_PREFIX,
   TASK_DISPATCH_MARK,
+  isNoWorkspace,
 } from '../shared/constants';
 import type { NoteModelSelection, NoteRecord, NotesSettings, TaskLease } from '../shared/types';
 import type { LsClient } from './ls-client';
@@ -91,15 +92,21 @@ export function buildTaskDispatchMessage(input: {
     `【任务执行】请执行便签「${title}」（id: ${input.noteId}）中描述的任务。`,
   ];
 
-  if (input.workspace?.trim()) {
-    lines.push(`目标工作区路径：\`${input.workspace.trim()}\``);
+  const trimmedWorkspace = input.workspace?.trim() || '';
+  const hasWorkspace = Boolean(trimmedWorkspace) && !isNoWorkspace(trimmedWorkspace);
+  if (hasWorkspace) {
+    lines.push(`目标工作区路径：\`${trimmedWorkspace}\``);
+  } else {
+    lines.push('执行环境：无工作区（No Project，不绑定具体项目目录）');
   }
 
   lines.push(
     '',
     '执行协议（必须遵守）：',
     `1. 先调用 MCP 工具 \`notes_get\`（参数 \`{"note_id": "${input.noteId}"}\`）读取完整便签正文与历史执行摘要。`,
-    '2. 在目标工作区完成便签要求的分析、实现或检查工作（切勿使用 `notes_update` 修改便签标题、正文或颜色）。',
+    hasWorkspace
+      ? '2. 在目标工作区完成便签要求的分析、实现或检查工作（切勿使用 `notes_update` 修改便签标题、正文或颜色）。'
+      : '2. 按便签要求完成分析、检索、撰写或检查工作（本次会话未绑定具体工作区；切勿使用 `notes_update` 修改便签标题、正文或颜色）。',
     `3. 任务结束时，必须调用 \`notes_task_report\`（参数 \`{"note_id": "${input.noteId}", "ok": true, "summary": "..."}\`；若遇到阻塞失败则传 \`"ok": false\` 并说明原因）写入执行结果并释放执行租约。`,
   );
 
@@ -164,8 +171,9 @@ export function createTaskDispatcher(deps: {
     }
     const workspace = current.workspace?.trim() || '';
     if (!workspace) {
-      return { ok: false, reason: 'missing-workspace', error: '任务必须先绑定工作空间才能执行' };
+      return { ok: false, reason: 'missing-workspace', error: '任务必须先选择工作区或设为「无工作区」才能执行' };
     }
+    const noWorkspace = isNoWorkspace(workspace);
 
     const endpoint = await lsClient.getEndpoint().catch(() => null);
     if (!endpoint) {
@@ -174,36 +182,40 @@ export function createTaskDispatcher(deps: {
 
     const snapshot: NoteRecord = structuredClone(current);
 
-    let binding: { projectId?: string; environmentId?: string; workspacePath: string };
-    try {
-      binding = await projectResolver.resolveWorkspaceToProject(
-        workspace,
-        current.projectId,
-        current.lane.environmentId,
-      );
-      if (!binding.projectId) {
+    let binding: { projectId?: string; environmentId?: string; workspacePath: string } = {
+      workspacePath: '',
+    };
+    if (!noWorkspace) {
+      try {
         binding = await projectResolver.resolveWorkspaceToProject(
           workspace,
           current.projectId,
           current.lane.environmentId,
-          { forceRefresh: true },
         );
+        if (!binding.projectId) {
+          binding = await projectResolver.resolveWorkspaceToProject(
+            workspace,
+            current.projectId,
+            current.lane.environmentId,
+            { forceRefresh: true },
+          );
+        }
+      } catch (err: any) {
+        return {
+          ok: false,
+          reason: 'dispatch-failed',
+          error: err?.message || '解析工作空间对应项目失败',
+        };
       }
-    } catch (err: any) {
-      return {
-        ok: false,
-        reason: 'dispatch-failed',
-        error: err?.message || '解析工作空间对应项目失败',
-      };
-    }
 
-    if (!binding.projectId) {
-      const displayWs = binding.workspacePath || workspace;
-      return {
-        ok: false,
-        reason: 'unregistered-workspace',
-        error: `工作区「${displayWs}」尚未添加到 Antigravity Projects，请先在 Antigravity 中打开该目录作为项目，或改选已有工作区`,
-      };
+      if (!binding.projectId) {
+        const displayWs = binding.workspacePath || workspace;
+        return {
+          ok: false,
+          reason: 'unregistered-workspace',
+          error: `工作区「${displayWs}」尚未添加到 Antigravity Projects，请先在 Antigravity 中打开该目录作为项目，或改选已有工作区`,
+        };
+      }
     }
 
     const settings = await noteStore.getSettings();
@@ -213,7 +225,7 @@ export function createTaskDispatcher(deps: {
     const promptText = buildTaskDispatchMessage({
       noteId: current.id,
       title,
-      workspace: binding.workspacePath || workspace,
+      workspace: noWorkspace ? undefined : binding.workspacePath || workspace,
       attachments,
     });
 

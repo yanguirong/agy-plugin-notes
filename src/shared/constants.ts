@@ -42,6 +42,8 @@ export type ScheduleMode = (typeof SCHEDULE_MODES)[number];
 
 export const DEFAULT_NOTE_TITLE = '新便签';
 export const TASK_DISPATCH_MARK = '⇲';
+export const NO_WORKSPACE_VALUE = '__none__';
+export const NO_WORKSPACE_LABEL = '无工作区';
 
 export const MAX_NOTE_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_NOTE_FILE_BYTES = 32 * 1024 * 1024;
@@ -81,6 +83,10 @@ export function normalizeNoteColor(value: unknown): NoteColor {
 
 export function isTaskStatus(value: unknown): value is TaskStatus {
   return typeof value === 'string' && (TASK_STATUSES as readonly string[]).includes(value);
+}
+
+export function isNoWorkspace(value: unknown): boolean {
+  return typeof value === 'string' && value.trim() === NO_WORKSPACE_VALUE;
 }
 
 export function normalizeModelIdentifier(

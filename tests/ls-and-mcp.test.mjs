@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { APP_MIME_TYPE, APP_RESOURCE_URI, TASK_DISPATCH_MARK } from '../src/shared/constants.ts';
+import { APP_MIME_TYPE, APP_RESOURCE_URI, NO_WORKSPACE_VALUE, TASK_DISPATCH_MARK } from '../src/shared/constants.ts';
 import { createAssetStore } from '../src/server/asset-store.ts';
 import { detectDshNotes, importFromDsh } from '../src/server/dsh-importer.ts';
 import {
@@ -1056,6 +1056,194 @@ test('scheduler: auto-renews lease for long-running scheduled tasks beyond 30m a
     assert.equal(settledOk.lane.run.ok, true);
     assert.equal(settledOk.lane.run.summary, 'Long task completed');
     assert.equal(noteStore.getLease(task.id), undefined);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('no-workspace: dispatches, schedules, and exposes MCP tools for No Project tasks without projectId', async () => {
+  const tmp = makeTempDir('agy-notes-no-ws-');
+  try {
+    const dataDir = path.join(tmp, 'data');
+    const projectsDir = path.join(tmp, 'projects');
+    mkdirSync(projectsDir, { recursive: true }); // Zero registered projects
+
+    const assetStore = createAssetStore(path.join(dataDir, 'assets'));
+    const noteStore = createNoteStore({ dataDir, assetStore });
+    await noteStore.init();
+
+    const createdPayloads = [];
+    const fakeLs = {
+      async getEndpoint() {
+        return {
+          addr: '127.0.0.1:58650',
+          baseUrl: 'http://127.0.0.1:58650',
+          csrfToken: 'tok',
+          isDynamic: false,
+        };
+      },
+      async callLanguageServer() {
+        return {};
+      },
+      async callConversationService() {
+        return {};
+      },
+      async listProjectIds() {
+        return [];
+      },
+      async readProject() {
+        return null;
+      },
+      async listAvailableModels() {
+        return [{ id: 'flash', label: 'Flash' }];
+      },
+      async createConversation(req) {
+        createdPayloads.push(req);
+        return {
+          id: `conv-noproject-${createdPayloads.length}`,
+          state: { runState: 'RUN_STATE_RUNNING' },
+        };
+      },
+      async getConversation(id) {
+        return { id, state: { runState: 'RUN_STATE_RUNNING' } };
+      },
+      async refreshMcpServer() {},
+    };
+
+    const projectResolver = createProjectResolver({ projectsDir, platform: 'win32' });
+    const dispatcher = createTaskDispatcher({
+      noteStore,
+      assetStore,
+      lsClient: fakeLs,
+      projectResolver,
+    });
+
+    // 1. Prompt builder adapts copy when no workspace is bound
+    const noWsPrompt = buildTaskDispatchMessage({
+      noteId: 'n-1',
+      title: '每日资讯汇总',
+      workspace: NO_WORKSPACE_VALUE,
+    });
+    assert.ok(noWsPrompt.includes('执行环境：无工作区（No Project'));
+    assert.ok(!noWsPrompt.includes('目标工作区路径'));
+    assert.ok(!noWsPrompt.includes('在目标工作区完成'));
+
+    // 2. Empty workspace STILL fails with missing-workspace (explicit opt-in guard)
+    const unsetTask = await noteStore.create({
+      title: 'Unset workspace task',
+      text: 'Should require explicit selection',
+      laneStatus: 'todo',
+    });
+    const unsetRes = await dispatcher.executeTask(unsetTask.id, 'user');
+    assert.equal(unsetRes.ok, false);
+    if (!unsetRes.ok) assert.equal(unsetRes.reason, 'missing-workspace');
+
+    // 3. Explicit NO_WORKSPACE_VALUE dispatches cleanly with projectId/environmentId omitted
+    const noWsTask = await noteStore.create({
+      title: 'General research',
+      text: 'Summarize latest trends',
+      laneStatus: 'todo',
+      workspace: NO_WORKSPACE_VALUE,
+    });
+    const dispatchRes = await dispatcher.executeTask(noWsTask.id, 'user');
+    assert.equal(dispatchRes.ok, true);
+    if (dispatchRes.ok) {
+      assert.equal(dispatchRes.conversationId, 'conv-noproject-1');
+      assert.equal(dispatchRes.projectId, undefined);
+      assert.equal(dispatchRes.environmentId, undefined);
+    }
+    assert.equal(createdPayloads.length, 1);
+    assert.equal(createdPayloads[0].projectId, undefined);
+    assert.equal(createdPayloads[0].environmentId, undefined);
+    assert.ok(createdPayloads[0].prompt[0].text.includes('执行环境：无工作区'));
+
+    // 4. Scheduled No Project task fires cleanly via BackgroundScheduler
+    const t0 = Date.now();
+    const schedTask = await noteStore.create({
+      title: 'Scheduled digest',
+      text: 'Compile daily summary',
+      laneStatus: 'todo',
+      workspace: NO_WORKSPACE_VALUE,
+      schedule: { enabled: true, mode: 'daily', time: '09:00' },
+    });
+    await noteStore.setSchedule(schedTask.id, {
+      enabled: true,
+      mode: 'daily',
+      time: '09:00',
+      nextAt: t0 - 1_000,
+    });
+    const scheduler = createBackgroundScheduler({
+      dataDir,
+      noteStore,
+      taskDispatcher: dispatcher,
+      scheduleMath: { nextFireAt, isNoteScheduleDue, scheduleBlockReason, applyScheduleDispatch },
+      lsClient: fakeLs,
+      nowFn: () => t0,
+      enableTimers: false,
+    });
+    await scheduler.tickSchedules(t0);
+    assert.equal(createdPayloads.length, 2);
+    assert.equal(createdPayloads[1].projectId, undefined);
+    assert.equal(noteStore.get(schedTask.id)?.lane?.status, 'running');
+    assert.equal(noteStore.get(schedTask.id)?.schedule?.lastResult, '已派发');
+
+    // 5. MCP tools: notes_create + notes_list handle NO_WORKSPACE_VALUE cleanly
+    const webdavSync = createWebdavSync({ noteStore, assetStore, dataDir });
+    const server = createNotesMcpServer({
+      pluginRoot: tmp,
+      noteStore,
+      assetStore,
+      projectResolver,
+      lsClient: fakeLs,
+      taskDispatcher: dispatcher,
+      webdavSync,
+      dshImporter: {
+        detect: () => detectDshNotes(noteStore, path.join(tmp, 'no-dsh')),
+        importAll: () => importFromDsh({ noteStore, assetStore, dshHome: path.join(tmp, 'no-dsh') }),
+      },
+      getSchedulerStatus: () => scheduler.getStatus(),
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-no-ws', version: '1.0.0' });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    const createdNoWsTask = await client.callTool({
+      name: 'notes_create',
+      arguments: {
+        title: 'MCP No Project task',
+        text: 'Draft release announcement',
+        laneStatus: 'todo',
+        workspace: NO_WORKSPACE_VALUE,
+      },
+    });
+    assert.equal(createdNoWsTask.structuredContent.workspace, NO_WORKSPACE_VALUE);
+    assert.equal(createdNoWsTask.structuredContent.projectId, undefined);
+
+    const createdPlainWithSentinel = await client.callTool({
+      name: 'notes_create',
+      arguments: {
+        title: 'Plain note',
+        text: 'Quick thought',
+        workspace: NO_WORKSPACE_VALUE,
+      },
+    });
+    assert.equal(createdPlainWithSentinel.structuredContent.workspace, undefined);
+
+    const listedTasks = await client.callTool({
+      name: 'notes_list',
+      arguments: { kind: 'task', workspace: NO_WORKSPACE_VALUE },
+    });
+    const listText = listedTasks.content[0].text;
+    assert.ok(listText.includes('MCP No Project task'));
+    assert.ok(listText.includes('ws:none'));
+    assert.ok(!listText.includes('ws:__none__'));
+    assert.equal(
+      listedTasks.structuredContent.notes.some((n) => n.title === 'Plain note'),
+      false,
+      'kind="task" must never return plain notes',
+    );
+
+    await Promise.all([client.close(), server.close()]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

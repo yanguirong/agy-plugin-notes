@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { isNoWorkspace } from '../shared/constants';
 import type { AgyProjectEnvironment, AgyProjectOption } from '../shared/types';
 import type { LsClient, RawAgyProject, RawAgyProjectResource } from './ls-client';
 
@@ -259,6 +260,9 @@ export function createProjectResolver(options: ProjectResolverOptions = {}): Pro
     opts?: { forceRefresh?: boolean },
   ): Promise<ResolvedProjectBinding> {
     const rawTrimmed = workspacePath?.trim() || '';
+    if (isNoWorkspace(rawTrimmed)) {
+      return { workspacePath: '' };
+    }
     const isBareName =
       Boolean(rawTrimmed) && !/^file:\/\//iu.test(rawTrimmed) && !/[\\/:]/u.test(rawTrimmed);
     const cleanWorkspace = rawTrimmed

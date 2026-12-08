@@ -6,7 +6,7 @@ import type {
   NoteSchedule,
   TaskStatus,
 } from '../../shared/types';
-import { normalizeModelIdentifier } from '../../shared/constants';
+import { NO_WORKSPACE_VALUE, isNoWorkspace, normalizeModelIdentifier } from '../../shared/constants';
 import {
   isWorkspaceRegistered,
   resolveDefaultTaskWorkspace,
@@ -21,6 +21,7 @@ import {
   ChevronRightCircle,
   Copy,
   Folder,
+  FolderX,
   Loader2,
   MessageSquarePlus,
   Paperclip,
@@ -283,10 +284,11 @@ function EditorSession({
     [plainWorkspaceOpts, selectedPlainWsValue],
   );
   const selectedPlainWsUnregistered = Boolean(selectedPlainWsOpt?.unregistered);
+  const selectedPlainWsIsNone = !selectedPlainWsValue || isNoWorkspace(selectedPlainWsValue);
   const selectedPlainWsLabel = useMemo(() => {
-    if (!selectedPlainWsValue) return '无关联项目';
+    if (selectedPlainWsIsNone) return '无关联项目';
     return selectedPlainWsOpt?.label ?? (folderNameOf(selectedPlainWsValue) || selectedPlainWsValue);
-  }, [selectedPlainWsValue, selectedPlainWsOpt]);
+  }, [selectedPlainWsIsNone, selectedPlainWsValue, selectedPlainWsOpt]);
 
   // Sync external note updates (e.g. background dispatch/settlement while open)
   useEffect(() => {
@@ -332,10 +334,15 @@ function EditorSession({
     (snap: DraftSignatureInput, existing: NoteRecord | null) => {
       const resolvedTitle = snap.title.trim() || defaultTitle || '新便签';
       const trimmedWs = snap.workspace.trim();
-      const canonicalWs = trimmedWs
-        ? resolveWorkspaceSelectState(projects, trimmedWs).selectedValue || trimmedWs
-        : '';
-      const projectId = resolveProjectIdForWorkspace(projects, canonicalWs);
+      const isNoneWs = isNoWorkspace(trimmedWs);
+      const canonicalWs = !trimmedWs
+        ? ''
+        : isNoneWs
+          ? snap.taskOn
+            ? NO_WORKSPACE_VALUE
+            : ''
+          : resolveWorkspaceSelectState(projects, trimmedWs).selectedValue || trimmedWs;
+      const projectId = canonicalWs && !isNoneWs ? resolveProjectIdForWorkspace(projects, canonicalWs) : null;
 
       const data: Record<string, any> = {
         title: resolvedTitle,
@@ -421,7 +428,7 @@ function EditorSession({
         if (force) {
           setWorkspaceError(true);
           setSheetOpen(true);
-          setErrorMsg('任务必须选一个工作区才能执行');
+          setErrorMsg('请选择工作区或设为「无工作区」');
         }
         setAutoState(lastAutoSavedAtRef.current !== null && !force ? 'saved' : 'idle');
         return;
@@ -522,7 +529,7 @@ function EditorSession({
       if (snap.taskOn && !snap.workspace.trim()) {
         setWorkspaceError(true);
         setSheetOpen(true);
-        setErrorMsg('任务必须选一个工作区才能执行');
+        setErrorMsg('请选择工作区或设为「无工作区」');
         return false;
       }
 
@@ -797,6 +804,7 @@ function EditorSession({
                       }
                       setSheetOpen(true);
                     } else {
+                      if (isNoWorkspace(workspace)) setWorkspace('');
                       setWorkspaceError(false);
                     }
                     touchAutoSave();
@@ -825,7 +833,7 @@ function EditorSession({
                         <button
                           type="button"
                           className="neInlineWsBtn"
-                          data-set={Boolean(workspace)}
+                          data-set={!selectedPlainWsIsNone}
                           data-open={wsPopOpen}
                           data-warn={selectedPlainWsUnregistered || undefined}
                           aria-haspopup="listbox"
@@ -833,13 +841,17 @@ function EditorSession({
                           title={
                             selectedPlainWsUnregistered
                               ? `${workspace}（尚未添加到 Antigravity Projects）`
-                              : workspace || '选择关联项目（可选）'
+                              : selectedPlainWsIsNone
+                                ? '选择关联项目（可选）'
+                                : workspace
                           }
                           disabled={saving}
                           onClick={() => setWsPopOpen((o) => !o)}
                         >
                           {selectedPlainWsUnregistered ? (
                             <AlertTriangle size={12} aria-hidden="true" className="neInlineWsIcon" />
+                          ) : selectedPlainWsIsNone ? (
+                            <FolderX size={12} aria-hidden="true" className="neInlineWsIcon" />
                           ) : (
                             <Folder size={12} aria-hidden="true" className="neInlineWsIcon" />
                           )}
@@ -857,7 +869,7 @@ function EditorSession({
                               <button
                                 type="button"
                                 role="option"
-                                aria-selected={!workspace}
+                                aria-selected={selectedPlainWsIsNone}
                                 className="projectOption"
                                 onClick={() => {
                                   if (!savingRef.current) {
@@ -867,9 +879,9 @@ function EditorSession({
                                   setWsPopOpen(false);
                                 }}
                               >
-                                <Folder size={13} aria-hidden="true" className="projectOptionIcon is-muted" />
+                                <FolderX size={13} aria-hidden="true" className="projectOptionIcon is-muted" />
                                 <span className="projectOptionName">无关联项目</span>
-                                <Check size={13} aria-hidden="true" className="projectOptionCheck" data-visible={!workspace} />
+                                <Check size={13} aria-hidden="true" className="projectOptionCheck" data-visible={selectedPlainWsIsNone} />
                               </button>
                               {plainWorkspaceOpts.length > 0 ? <div className="projectPopoverSep" role="separator" /> : null}
                               {plainWorkspaceOpts.map((opt) => {
@@ -1199,7 +1211,11 @@ function EditorSession({
       <ConfirmDialog
         open={Boolean(pendingSchedule)}
         title="开启定时执行？"
-        description="到点自动在所选工作区新开会话执行此便签；便签板关着也照跑。"
+        description={
+          isNoWorkspace(workspace)
+            ? '到点自动在无工作区（No Project）新开全局会话执行此便签；便签板关着也照跑。'
+            : '到点自动在所选工作区新开会话执行此便签；便签板关着也照跑。'
+        }
         accent={meta.ring}
         bullets={[
           `周期：${describeSchedule(confirmSchedule)}${(() => {
@@ -1209,10 +1225,12 @@ function EditorSession({
           `有效期：${confirmSchedule.endAt === undefined ? '长期有效' : `至 ${fmtDate(confirmSchedule.endAt)}，到期自动停用`}`,
           `工作区：${
             !workspace.trim()
-              ? '还没选（任务必须有工作区）'
-              : isWorkspaceRegistered(projects, workspace)
-                ? workspace.trim()
-                : `${workspace.trim()}（尚未添加到 Antigravity，到点将无法派发）`
+              ? '还没选（需选工作区或设为「无工作区」）'
+              : isNoWorkspace(workspace)
+                ? '无工作区（No Project）'
+                : isWorkspaceRegistered(projects, workspace)
+                  ? workspace.trim()
+                  : `${workspace.trim()}（尚未添加到 Antigravity，到点将无法派发）`
           }`,
           '提示词 = 便签正文；卡片位于「待规划 / 已完成 / 已失败」时不会触发，移回「待办」即恢复',
           '连续失败 3 次自动停用；单次执行超过 30 分钟未收尾按失败处理',
