@@ -1,5 +1,83 @@
 import type { ReactNode } from 'react';
-import type { UpdateInstallState, UpdateNotice } from '../../shared/types';
+import type { BootstrapPayload, ReloadServerResult, UpdateInstallState, UpdateNotice } from '../../shared/types';
+
+export interface ServerReloadState {
+  phase: 'idle' | 'reloading' | 'reloaded' | 'failed';
+  version?: string;
+  message?: string;
+}
+
+export const RELOAD_FALLBACK_HINT = '请重启客户端或在插件管理页停用后重新启用';
+const RELOAD_BACKOFF_MS = [900, 700, 900, 1100, 1400, 1800, 2000];
+
+export function formatReloadSuccess(version: string, uiChanged?: boolean, metadataChanged?: boolean): string {
+  const label = version ? `v${version.replace(/^v/i, '')}` : '新版本';
+  const uiPart = uiChanged !== false ? '，关闭并重开便签面板即可加载新版界面' : '';
+  const metaPart = metadataChanged ? `；本次含插件元数据变更，完全刷新${RELOAD_FALLBACK_HINT}` : '';
+  return `后端已重载至 ${label}${uiPart}${metaPart}`;
+}
+
+export function formatReloadFailure(detail?: string): string {
+  const clean = String(detail || '').trim();
+  if (/插件管理页|重启客户端|进行中的任务|正在安装中/.test(clean)) return clean;
+  return clean ? `未能自动重载后端服务（${clean}），${RELOAD_FALLBACK_HINT}` : `未能自动重载后端服务，${RELOAD_FALLBACK_HINT}`;
+}
+
+export async function runServerReload(
+  opts: { targetVersion?: string; previousVersion?: string; uiChanged?: boolean; metadataChanged?: boolean },
+  deps: {
+    callReload: (payload: { targetVersion?: string }) => Promise<ReloadServerResult>;
+    bootstrap: () => Promise<BootstrapPayload>;
+    sleep?: (ms: number) => Promise<void>;
+    backoffMs?: readonly number[];
+  },
+): Promise<{ state: ServerReloadState; snapshot?: BootstrapPayload }> {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let res: ReloadServerResult;
+  try {
+    res = await deps.callReload(opts.targetVersion ? { targetVersion: opts.targetVersion } : {});
+  } catch (err) {
+    return { state: { phase: 'failed', version: opts.targetVersion, message: formatReloadFailure(err instanceof Error ? err.message : String(err ?? '')) } };
+  }
+  if (!res?.ok || !res.scheduled) {
+    return { state: { phase: 'failed', version: res?.targetVersion || opts.targetVersion, message: formatReloadFailure(res?.error) } };
+  }
+
+  const target = String(res.targetVersion || opts.targetVersion || '').replace(/^v/i, '');
+  const prev = String(res.previousVersion || opts.previousVersion || '').replace(/^v/i, '');
+  const uiChanged = res.uiChanged ?? opts.uiChanged;
+  const metadataChanged = res.metadataChanged ?? opts.metadataChanged;
+  let lastOldVer = '';
+  let lastErr = '';
+
+  for (const ms of deps.backoffMs ?? RELOAD_BACKOFF_MS) {
+    await sleep(ms);
+    try {
+      const snap = await deps.bootstrap();
+      if (snap?.lastReloadError) {
+        return { snapshot: snap, state: { phase: 'failed', version: target || undefined, message: formatReloadFailure(snap.lastReloadError) } };
+      }
+      const active = String(snap?.updateNotice?.currentVersion || '').replace(/^v/i, '');
+      const switched = target
+        ? Boolean(active && (compareSemver(active, target) ?? -1) >= 0)
+        : Boolean(active && active !== prev);
+      if (switched) {
+        return { snapshot: snap, state: { phase: 'reloaded', version: active || target, message: formatReloadSuccess(active || target, uiChanged, metadataChanged) } };
+      }
+      lastOldVer = active;
+      lastErr = '';
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err ?? '');
+    }
+  }
+  return {
+    state: {
+      phase: 'failed',
+      version: target || undefined,
+      message: formatReloadFailure(lastOldVer ? `后端版本仍为 v${lastOldVer}` : lastErr || '重新连接超时'),
+    },
+  };
+}
 
 export function compareSemver(a: string, b: string): number | null {
   const pa = String(a || '').replace(/^v/i, '').split(/[-+]/)[0].split('.').map(Number);
@@ -44,7 +122,7 @@ export const INSTALL_PROGRESS_LABELS: Record<string, string> = {
   downloading: '正在下载更新包…',
   verifying: '正在校验文件完整性…',
   installing: '正在安装新版本…',
-  completed: '更新已安装，重启客户端或重载插件后生效',
+  completed: '更新已安装，可点击「立即重载服务」生效',
   'rolled-back': '更新失败，已自动回滚至当前版本',
   failed: '更新失败，请稍后重试或前往发布页下载',
 };

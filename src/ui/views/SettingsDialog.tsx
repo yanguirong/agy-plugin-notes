@@ -37,7 +37,9 @@ import {
   hasPendingUpdateNotice,
   isInstallInFlight,
   isValidHttpsUrl,
+  RELOAD_FALLBACK_HINT,
   renderReleaseNotesMarkdown,
+  type ServerReloadState,
 } from '../components/updateFormat';
 import type { BoardApi } from '../components/useBoard';
 import { errorText } from '../components/useBoard';
@@ -57,6 +59,8 @@ export interface SettingsDialogProps {
   dsh: DshDetectResult | null;
   updateNotice: UpdateNotice | null;
   updateInstall: UpdateInstallState;
+  serverReload: ServerReloadState;
+  hasRunningTasks: boolean;
   initialTab?: Tab;
   expandNotesOnOpen?: boolean;
   api: BoardApi;
@@ -81,6 +85,8 @@ export function SettingsDialog({
   dsh,
   updateNotice,
   updateInstall,
+  serverReload,
+  hasRunningTasks,
   initialTab = 'general',
   expandNotesOnOpen = false,
   api,
@@ -247,7 +253,7 @@ export function SettingsDialog({
   };
 
   const runCheckUpdate = async () => {
-    if (checkingUpdate || isInstallInFlight(updateInstall)) return;
+    if (checkingUpdate || isInstallInFlight(updateInstall) || serverReload.phase === 'reloading') return;
     setCheckingUpdate(true);
     try {
       await api.checkUpdates({ force: true, auto: false });
@@ -259,13 +265,25 @@ export function SettingsDialog({
   };
 
   const runInstallUpdate = async () => {
-    if (checkingUpdate || isInstallInFlight(updateInstall) || !updateNotice?.canInstall || !updateNotice.version) {
+    if (
+      checkingUpdate ||
+      isInstallInFlight(updateInstall) ||
+      serverReload.phase === 'reloading' ||
+      !updateNotice?.canInstall ||
+      !updateNotice.version
+    ) {
       return;
     }
     try {
       await api.installUpdate(updateNotice.version, { auto: false });
     } catch (e) {
       onToast(errorText(e), 'err');
+    }
+  };
+
+  const runReloadServer = () => {
+    if (!checkingUpdate && !isInstallInFlight(updateInstall) && serverReload.phase !== 'reloading' && !hasRunningTasks && !isDirty) {
+      void api.reloadServer();
     }
   };
 
@@ -462,6 +480,14 @@ export function SettingsDialog({
   const installing = isInstallInFlight(effectiveInstall);
   const hasInstallStatus = effectiveInstall.status !== 'idle';
   const isAvailable = updateNotice?.status === 'available';
+  const reloadPhase = serverReload.phase;
+  const reloadingServer = reloadPhase === 'reloading';
+  const reloadBlockedReason = hasRunningTasks
+    ? '当前有进行中的任务，请等待完成后再重载'
+    : isDirty
+      ? '有未保存的设置，请先保存或放弃修改后再重载'
+      : '';
+  const showReloadStatus = reloadPhase !== 'idle';
 
   const checkStatusMessages: Record<string, string> = {
     unconfigured: '尚未配置 GitHub 仓库地址',
@@ -476,23 +502,33 @@ export function SettingsDialog({
 
   const displayCheckStatus = updateNotice?.checkStatus || updateNotice?.status || 'idle';
   const showAboutStatusLine =
-    hasInstallStatus || (updateNotice && displayCheckStatus !== 'idle' && displayCheckStatus !== 'current');
-  const aboutStatusTone =
-    effectiveInstall.status === 'completed'
-      ? 'ok'
+    showReloadStatus || hasInstallStatus || (updateNotice && displayCheckStatus !== 'idle' && displayCheckStatus !== 'current');
+  const aboutStatusTone = showReloadStatus
+    ? reloadPhase === 'reloaded' ? 'ok' : reloadPhase === 'failed' ? 'err' : undefined
+    : effectiveInstall.status === 'completed'
+      ? reloadBlockedReason ? undefined : 'ok'
       : effectiveInstall.status === 'failed' ||
           effectiveInstall.status === 'rolled-back' ||
           (!hasInstallStatus && !['available', 'current', 'idle'].includes(displayCheckStatus))
         ? 'err'
         : undefined;
-  const aboutStatusText = hasInstallStatus
-    ? `${INSTALL_PROGRESS_LABELS[effectiveInstall.status] || '更新处理中'}${
-        (effectiveInstall.status === 'failed' || effectiveInstall.status === 'rolled-back') &&
-        effectiveInstall.error
-          ? `（${effectiveInstall.error}）`
-          : ''
-      }`
-    : checkStatusMessages[displayCheckStatus] || checkStatusMessages.error;
+  const aboutStatusText = showReloadStatus
+    ? reloadPhase === 'reloading'
+      ? '正在重启智能便签后端服务并验证新版本生效…'
+      : serverReload.message || ''
+    : hasInstallStatus
+      ? effectiveInstall.status === 'completed'
+        ? reloadBlockedReason
+          ? `更新已安装（${reloadBlockedReason}）`
+          : effectiveInstall.metadataChanged
+            ? `更新已安装，点击「立即重载服务」生效后端；本次含插件元数据变更，完全刷新${RELOAD_FALLBACK_HINT}`
+            : INSTALL_PROGRESS_LABELS.completed
+        : `${INSTALL_PROGRESS_LABELS[effectiveInstall.status] || '更新处理中'}${
+            (effectiveInstall.status === 'failed' || effectiveInstall.status === 'rolled-back') && effectiveInstall.error
+              ? `（${effectiveInstall.error}）`
+              : ''
+          }`
+      : checkStatusMessages[displayCheckStatus] || checkStatusMessages.error;
 
   return (
     <>
@@ -955,15 +991,26 @@ export function SettingsDialog({
                   </div>
                   <div className="spacer" />
                   <div className="aboutActions">
-                    {installing ? (
+                    {reloadingServer ? (
+                      <button type="button" className="btn sm primary" disabled>
+                        <Loader2 size={13} className="spin" aria-hidden="true" />
+                        <span>正在重载服务…</span>
+                      </button>
+                    ) : installing ? (
                       <button type="button" className="btn sm primary" disabled>
                         <Loader2 size={13} className="spin" aria-hidden="true" />
                         <span>{INSTALL_PROGRESS_LABELS[effectiveInstall.status] || '正在更新…'}</span>
                       </button>
                     ) : effectiveInstall.status === 'completed' ? (
-                      <button type="button" className="btn sm aboutOkBtn" disabled>
-                        <CheckCircle2 size={13} aria-hidden="true" />
-                        <span>更新完成</span>
+                      <button
+                        type="button"
+                        className="btn sm primary"
+                        disabled={Boolean(reloadBlockedReason)}
+                        title={reloadBlockedReason || '立即重载智能便签 MCP 后端服务'}
+                        onClick={() => void runReloadServer()}
+                      >
+                        <RefreshCw size={13} aria-hidden="true" />
+                        <span>{reloadPhase === 'failed' ? '重试重载' : '立即重载服务'}</span>
                       </button>
                     ) : isAvailable ? (
                       updateNotice?.canInstall ? (
@@ -1025,7 +1072,7 @@ export function SettingsDialog({
                 {showAboutStatusLine ? (
                   <div className="statusLine" data-tone={aboutStatusTone} role="status">
                     <span>{aboutStatusText}</span>
-                    {!hasInstallStatus && isAvailable && isValidHttpsUrl(updateNotice?.releaseUrl) ? (
+                    {!showReloadStatus && !hasInstallStatus && isAvailable && isValidHttpsUrl(updateNotice?.releaseUrl) ? (
                       <button
                         type="button"
                         className="aboutInlineLink"

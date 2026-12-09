@@ -270,10 +270,16 @@ export default function App() {
     const prev = prevInstallStatusRef.current;
     const cur = state.updateInstall.status;
     prevInstallStatusRef.current = cur;
-    if (prev !== 'completed' && cur === 'completed' && state.settings.autoInstallUpdates && state.updateInstall.version) {
-      showToast(`已自动更新至 v${state.updateInstall.version}，重启或重载插件后生效`);
+    if (
+      prev !== 'completed' &&
+      cur === 'completed' &&
+      state.settings.autoInstallUpdates &&
+      state.updateInstall.version &&
+      settingsOpen
+    ) {
+      showToast(`已自动更新至 v${state.updateInstall.version}，可在「关于」页立即重载服务`);
     }
-  }, [state.updateInstall.status, state.updateInstall.version, state.settings.autoInstallUpdates, showToast]);
+  }, [state.updateInstall.status, state.updateInstall.version, state.settings.autoInstallUpdates, settingsOpen, showToast]);
 
   // Tick every 1s only while a task is actively running; pass 60s-quantized minuteNow to static views.
   const hasRunning = useMemo(() => state.notes.some((n) => !n.archived && n.lane?.status === 'running'), [state.notes]);
@@ -1047,6 +1053,8 @@ export default function App() {
         dsh={state.dsh}
         updateNotice={state.updateNotice}
         updateInstall={state.updateInstall}
+        serverReload={state.serverReload}
+        hasRunningTasks={hasRunning}
         initialTab={settingsTab}
         expandNotesOnOpen={settingsExpandNotes}
         api={api}
@@ -1077,7 +1085,10 @@ export default function App() {
         <UpdateBanner
           notice={state.updateNotice}
           install={state.updateInstall}
+          serverReload={state.serverReload}
           autoInstallEnabled={state.settings.autoInstallUpdates}
+          hasRunningTasks={hasRunning}
+          editorOpen={editor.open}
           settingsOpen={settingsOpen}
           ackedVersion={ackedUpdateVersion}
           onAckCompleted={(ver) => setAckedUpdateVersion(ver)}
@@ -1088,6 +1099,8 @@ export default function App() {
             setSettingsOpen(true);
           }}
           onInstall={(ver) => void api.installUpdate(ver, { auto: false }).catch((e) => showToast(errorText(e), 'err'))}
+          onReloadServer={() => void api.reloadServer()}
+          onDismissReload={api.clearServerReload}
           onOpenRelease={(href) => void bridge.openExternal(href)}
         />
       </div>

@@ -394,6 +394,38 @@ function installStagedEntries(
   }
 }
 
+function fileSha(filePath: string): string | null {
+  return existsSync(filePath) ? sha256Hex(readFileSync(filePath)) : null;
+}
+
+function detectUpdateChanges(pluginRoot: string, entries: ExtractedZipEntry[]) {
+  const byPath = new Map(entries.map((e) => [e.relPath, e]));
+  const uiChanged = fileSha(path.join(pluginRoot, 'dist', 'app.html')) !== (byPath.get('dist/app.html')?.sha256 ?? null);
+
+  const stripVersion = (raw: Buffer) => {
+    const obj = JSON.parse(raw.toString('utf8')) as Record<string, unknown>;
+    delete obj.version;
+    return JSON.stringify(obj);
+  };
+  let metadataChanged =
+    fileSha(path.join(pluginRoot, 'mcp_config.json')) !== (byPath.get('mcp_config.json')?.sha256 ?? null);
+  if (!metadataChanged) {
+    try {
+      const oldP = path.join(pluginRoot, 'plugin.json');
+      const newE = byPath.get('plugin.json');
+      metadataChanged = !existsSync(oldP) || !newE || stripVersion(readFileSync(oldP)) !== stripVersion(newE.data);
+    } catch {
+      metadataChanged = true;
+    }
+  }
+  if (!metadataChanged) {
+    metadataChanged = entries
+      .filter((e) => e.relPath.startsWith('skills/'))
+      .some((e) => fileSha(path.join(pluginRoot, e.relPath)) !== e.sha256);
+  }
+  return { uiChanged, metadataChanged };
+}
+
 function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -621,6 +653,7 @@ export function createPluginUpdater(options: {
               previousVersion: bootVersion,
             });
 
+            const { uiChanged, metadataChanged } = detectUpdateChanges(pluginRoot, parsed.entries);
             backedUpItems = backupManagedItems(pluginRoot, backupDir);
             beganReplace = true;
             installStagedEntries(pluginRoot, stageDir, parsed.entries);
@@ -633,6 +666,8 @@ export function createPluginUpdater(options: {
               version: targetVersion,
               previousVersion: bootVersion,
               restartRequired: true,
+              uiChanged,
+              metadataChanged,
             });
           } catch (error) {
             if (beganReplace && existsSync(backupDir)) {

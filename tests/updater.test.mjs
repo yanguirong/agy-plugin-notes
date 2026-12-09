@@ -17,6 +17,8 @@ import {
   parseGithubRepo,
 } from '../src/server/updates.ts';
 import { createWebdavSync } from '../src/server/webdav-sync.ts';
+import { MCP_SERVER_NAME } from '../src/shared/constants.ts';
+import { formatReloadSuccess, runServerReload } from '../src/ui/components/updateFormat.tsx';
 
 function makeTempDir(prefix) {
   return mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -651,4 +653,205 @@ test('updates: onBoot check uses 1h cooldown, respects rate-limit backoff, and p
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('updater: detects uiChanged and metadataChanged across releases', async () => {
+  const root = makeTempDir('agy-notes-upd-diff-');
+  const pluginRoot = path.join(root, 'plugin');
+  const dataDir = path.join(root, 'data');
+  try {
+    seedInstalledPlugin(pluginRoot, '0.2.0');
+    const oldHtml = readFileSync(path.join(pluginRoot, 'dist', 'app.html'), 'utf8');
+    const mcpConfig = readFileSync(path.join(pluginRoot, 'mcp_config.json'), 'utf8');
+
+    const install = async (from, to, html, extra = []) => {
+      const zip = buildTestZip([
+        { zipPath: 'agy-plugin-notes/plugin.json', data: JSON.stringify({ name: 'agy-plugin-notes', displayName: '智能便签', version: to }) },
+        { zipPath: 'agy-plugin-notes/mcp_config.json', data: mcpConfig },
+        { zipPath: 'agy-plugin-notes/dist/mcp-server.mjs', data: `// v${to}\n` },
+        { zipPath: 'agy-plugin-notes/dist/app.html', data: html },
+        ...extra,
+      ]);
+      const updater = createPluginUpdater({
+        pluginRoot,
+        dataDir,
+        bootVersion: from,
+        checkFn: async () => ({
+          status: 'available',
+          currentVersion: from,
+          version: to,
+          canInstall: true,
+          githubUrl: 'https://github.com/yanguirong/agy-plugin-notes',
+          asset: { name: 'agy-plugin-notes.zip', url: `https://github.com/yanguirong/agy-plugin-notes/releases/download/v${to}/agy-plugin-notes.zip`, sha256: createHash('sha256').update(zip).digest('hex') },
+        }),
+        fetcher: async () => new Response(zip, { status: 200 }),
+      });
+      await updater.startUpdate({ expectedVersion: to });
+      await updater.waitForIdle();
+      return updater.getStatus();
+    };
+
+    const s1 = await install('0.2.0', '0.2.1', oldHtml);
+    assert.equal(s1.uiChanged, false);
+    assert.equal(s1.metadataChanged, false);
+
+    const s2 = await install('0.2.1', '0.2.2', '<!doctype html><html><body>new ui</body></html>');
+    assert.equal(s2.uiChanged, true);
+    assert.equal(s2.metadataChanged, false);
+
+    const s3 = await install('0.2.2', '0.2.3', '<!doctype html><html><body>new ui</body></html>', [
+      { zipPath: 'agy-plugin-notes/skills/notes/SKILL.md', data: '# updated\n' },
+    ]);
+    assert.equal(s3.uiChanged, false);
+    assert.equal(s3.metadataChanged, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('mcp-tools: reload_server guards, delays RefreshMcpServers, and surfaces failure fallbacks', async () => {
+  const root = makeTempDir('agy-notes-reload-rpc-');
+  const pluginRoot = path.join(root, 'plugin');
+  const dataDir = path.join(root, 'data');
+  try {
+    seedInstalledPlugin(pluginRoot, '0.2.5');
+    const assetStore = createAssetStore(path.join(dataDir, 'assets'));
+    const noteStore = createNoteStore({ dataDir, assetStore });
+    await noteStore.init();
+
+    let installState = { status: 'installing', version: '0.2.6', previousVersion: '0.2.5' };
+    let waitForIdleCalls = 0;
+    let endpoint = { addr: '127.0.0.1:58650', baseUrl: 'http://127.0.0.1:58650', csrfToken: 'tok', isDynamic: false };
+    let refreshError = null;
+    const refreshCalls = [];
+
+    const makeRpc = (lsClient) =>
+      createNotesAppRpcHandler({
+        pluginRoot,
+        pluginVersion: '0.2.5',
+        noteStore,
+        assetStore,
+        projectResolver: { listProjects: async () => [], resolveWorkspaceToProject: async () => ({}) },
+        lsClient,
+        taskDispatcher: { executeTask: async () => ({ ok: false, reason: 'disabled' }) },
+        webdavSync: createWebdavSync({ dataDir, noteStore }),
+        dshImporter: { detect: async () => ({ available: false, dshHome: '', noteCount: 0, assetCount: 0, alreadyImportedCount: 0 }), importAll: async () => ({ imported: 0, updated: 0, copiedAssets: 0, total: 0 }) },
+        getSchedulerStatus: () => ({ isLeader: true, activeRunCount: 0 }),
+        pluginUpdater: { getStatus: () => installState, startUpdate: async () => installState, waitForIdle: async () => { waitForIdleCalls += 1; } },
+        reloadDelayMs: 30,
+      });
+
+    const rpc = makeRpc({
+      getEndpoint: async () => endpoint,
+      listAvailableModels: async () => [],
+      refreshMcpServer: async (name) => {
+        refreshCalls.push(name);
+        if (refreshError) throw refreshError;
+      },
+    });
+
+    // 1. Guards: in-flight update, running task, offline LS
+    assert.equal((await rpc('reload_server')).ok, false);
+
+    installState = { status: 'completed', version: '0.2.6', previousVersion: '0.2.5', uiChanged: true, metadataChanged: false };
+    const busy = await noteStore.create({ title: 'Busy', text: 'x', laneStatus: 'running' });
+    assert.equal((await rpc('reload_server')).ok, false);
+    await noteStore.delete(busy.id);
+
+    endpoint = null;
+    const offline = await rpc('reload_server');
+    assert.equal(offline.ok, false);
+    assert.equal(offline.fallbackRequired, true);
+    assert.match(offline.error, /重启客户端|插件管理页/);
+    assert.equal((await makeRpc(null)('reload_server')).fallbackRequired, true);
+
+    // 2. Returns confirmation BEFORE delayed RefreshMcpServers & dedupes concurrent calls
+    endpoint = { addr: '127.0.0.1:58650', baseUrl: 'http://127.0.0.1:58650', csrfToken: 'tok', isDynamic: false };
+    const ok = await rpc('reload_server');
+    assert.equal(ok.ok, true);
+    assert.equal(ok.scheduled, true);
+    assert.equal(ok.uiChanged, true);
+    assert.ok(waitForIdleCalls >= 1);
+    assert.equal(refreshCalls.length, 0);
+
+    await rpc('reload_server');
+    await new Promise((r) => setTimeout(r, 70));
+    assert.deepEqual(refreshCalls, [MCP_SERVER_NAME]);
+
+    // 3. Async RefreshMcpServers error surfaces via bootstrap/update_status and clears on retry
+    refreshError = new Error('HTTP 503');
+    await rpc('reload_server');
+    await new Promise((r) => setTimeout(r, 70));
+    assert.match((await rpc('bootstrap')).lastReloadError || '', /503/);
+    assert.match((await rpc('update_status')).lastReloadError || '', /503/);
+
+    refreshError = null;
+    await rpc('reload_server');
+    assert.equal('lastReloadError' in (await rpc('update_status')), false);
+    await new Promise((r) => setTimeout(r, 70));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('runServerReload: verifies version after backoff and handles UI/metadata/failure fallbacks', async () => {
+  const noSleep = async () => {};
+  assert.equal(formatReloadSuccess('0.2.6', true, false), '后端已重载至 v0.2.6，关闭并重开便签面板即可加载新版界面');
+  assert.equal(formatReloadSuccess('0.2.6', false, false), '后端已重载至 v0.2.6');
+  assert.match(formatReloadSuccess('0.2.6', true, true), /关闭并重开便签面板.*重启客户端或在插件管理页停用后重新启用/);
+
+  // 1. Transient error -> old version -> new version
+  let n = 0;
+  const ok = await runServerReload(
+    { targetVersion: '0.2.6', previousVersion: '0.2.5', uiChanged: true },
+    {
+      sleep: noSleep,
+      backoffMs: [1, 1, 1],
+      callReload: async () => ({ ok: true, scheduled: true, previousVersion: '0.2.5', targetVersion: '0.2.6', uiChanged: true }),
+      bootstrap: async () => {
+        n += 1;
+        if (n === 1) throw new Error('restarting');
+        return { updateNotice: { currentVersion: n === 2 ? '0.2.5' : '0.2.6' } };
+      },
+    },
+  );
+  assert.equal(ok.state.phase, 'reloaded');
+  assert.equal(ok.state.message, '后端已重载至 v0.2.6，关闭并重开便签面板即可加载新版界面');
+
+  // 2. Immediate LS offline fallback & async lastReloadError fast-fail & timeout fallback
+  const offline = await runServerReload(
+    { targetVersion: '0.2.6' },
+    { sleep: noSleep, callReload: async () => ({ ok: false, scheduled: false, previousVersion: '0.2.5', error: 'LS offline' }), bootstrap: async () => ({}) },
+  );
+  assert.equal(offline.state.phase, 'failed');
+  assert.match(offline.state.message || '', /重启客户端或在插件管理页停用后重新启用/);
+
+  let polls = 0;
+  const asyncErr = await runServerReload(
+    { targetVersion: '0.2.6', previousVersion: '0.2.5' },
+    {
+      sleep: noSleep,
+      backoffMs: [1, 1, 1],
+      callReload: async () => ({ ok: true, scheduled: true, previousVersion: '0.2.5', targetVersion: '0.2.6' }),
+      bootstrap: async () => {
+        polls += 1;
+        return { updateNotice: { currentVersion: '0.2.5' }, lastReloadError: 'HTTP 500' };
+      },
+    },
+  );
+  assert.equal(polls, 1);
+  assert.equal(asyncErr.state.phase, 'failed');
+  assert.match(asyncErr.state.message || '', /500.*重启客户端或在插件管理页停用后重新启用/);
+
+  const timeout = await runServerReload(
+    { targetVersion: '0.2.6', previousVersion: '0.2.5' },
+    {
+      sleep: noSleep,
+      backoffMs: [1, 1],
+      callReload: async () => ({ ok: true, scheduled: true, previousVersion: '0.2.5', targetVersion: '0.2.6' }),
+      bootstrap: async () => ({ updateNotice: { currentVersion: '0.2.5' } }),
+    },
+  );
+  assert.equal(timeout.state.phase, 'failed');
+  assert.match(timeout.state.message || '', /0\.2\.5.*重启客户端或在插件管理页停用后重新启用/);
 });

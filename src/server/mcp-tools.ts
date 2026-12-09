@@ -6,12 +6,13 @@ import {
   APP_MIME_TYPE,
   APP_RESOURCE_URI,
   DUE_REMINDER_SNOOZE_MS,
+  MCP_SERVER_NAME,
   MODEL_FALLBACK_OPTIONS,
   NO_WORKSPACE_VALUE,
   NOTE_COLORS,
   PLUGIN_DISPLAY_NAME,
-  PLUGIN_NAME,
   PLUGIN_VERSION,
+  SERVER_RELOAD_DELAY_MS,
   TASK_STATUSES,
   isNoWorkspace,
   isTaskStatus,
@@ -36,6 +37,7 @@ import type {
   NotesSettings,
   NoteUpdateInput,
   PollPayload,
+  ReloadServerResult,
   SchedulerRuntimeStatus,
   TaskLease,
   TaskStatus,
@@ -148,6 +150,7 @@ export interface McpToolsDeps {
   desktopNotifier?: DesktopNotifier;
   uiPresence?: UiPresenceTracker;
   onDueReminderChanged?: () => void;
+  reloadDelayMs?: number;
 }
 
 export function sanitizePublicSettings(settings: NotesSettings): NotesPublicSettings {
@@ -236,6 +239,7 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
     desktopNotifier = sendDesktopNotification,
     uiPresence,
     onDueReminderChanged,
+    reloadDelayMs,
   } = deps;
 
   const manifest = readPluginManifestInfo(pluginRoot);
@@ -264,6 +268,14 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
   const hasRunningTasks = (): boolean =>
     noteStore.listActiveLeases().length > 0 ||
     noteStore.list().some((n) => !n.archived && n.lane?.status === 'running');
+
+  // Process-local reload state (cleared on process restart; bounded by RefreshMcpServers 8s timeout):
+  let reloadInFlight = false;
+  let lastReloadError: string | null = null;
+  const effectiveReloadDelayMs =
+    typeof reloadDelayMs === 'number' && Number.isFinite(reloadDelayMs)
+      ? Math.max(0, Math.round(reloadDelayMs))
+      : SERVER_RELOAD_DELAY_MS;
 
   const listModelsSafe = async (): Promise<AgyModelOption[]> => {
     if (!lsClient) return MODEL_FALLBACK_OPTIONS.map((m) => ({ ...m }));
@@ -309,6 +321,7 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           updateNotice,
           updateInstall,
           updateSignature: computeUpdateSignature(updateNotice, updateInstall),
+          ...(lastReloadError ? { lastReloadError } : {}),
           dueReminders: dueReminderStore ? dueReminderStore.snapshot() : {},
           dueReminderRevision: dueReminderStore ? dueReminderStore.getRevision() : 0,
         };
@@ -642,7 +655,60 @@ export function createNotesAppRpcHandler(deps: McpToolsDeps) {
           install,
           notice,
           updateSignature: computeUpdateSignature(notice, install),
+          ...(lastReloadError ? { lastReloadError } : {}),
         };
+      }
+
+      case 'reload_server': {
+        const install = getInstallStatus();
+        const targetVersion =
+          install.version ||
+          (typeof payload.targetVersion === 'string' ? payload.targetVersion.trim().replace(/^v/i, '') : '') ||
+          undefined;
+        const base = {
+          previousVersion: currentVersion,
+          targetVersion,
+          uiChanged: install.uiChanged,
+          metadataChanged: install.metadataChanged,
+        };
+        if (['preparing', 'downloading', 'verifying', 'installing'].includes(install.status)) {
+          return { ok: false, scheduled: false, ...base, fallbackRequired: false, error: '更新正在安装中，请等待完成后再重载服务' };
+        }
+        if (install.status === 'completed' && pluginUpdater) {
+          await pluginUpdater.waitForIdle();
+        }
+        if (hasRunningTasks() && payload.force !== true) {
+          return { ok: false, scheduled: false, ...base, fallbackRequired: false, error: '当前有进行中的任务，请等待任务完成后再重载服务' };
+        }
+        const endpoint = lsClient
+          ? (await lsClient.getEndpoint({ force: false }).catch(() => null)) ??
+            (await lsClient.getEndpoint({ force: true }).catch(() => null))
+          : null;
+        if (!lsClient || !endpoint) {
+          return {
+            ok: false,
+            scheduled: false,
+            ...base,
+            fallbackRequired: true,
+            error: '未能连接 Antigravity 宿主服务，请重启客户端或在插件管理页停用后重新启用',
+          };
+        }
+        if (!reloadInFlight) {
+          reloadInFlight = true;
+          lastReloadError = null;
+          setTimeout(() => {
+            void lsClient
+              .refreshMcpServer(MCP_SERVER_NAME)
+              .catch((err) => {
+                lastReloadError = err instanceof Error ? err.message : String(err ?? 'RefreshMcpServers 失败');
+              })
+              .finally(() => {
+                reloadInFlight = false;
+              });
+          }, effectiveReloadDelayMs).unref?.();
+        }
+        const out: ReloadServerResult = { ok: true, scheduled: true, delayMs: effectiveReloadDelayMs, ...base };
+        return out as unknown as Record<string, unknown>;
       }
 
       case 'due_reminder_dismiss': {
@@ -708,7 +774,7 @@ export function createNotesMcpServer(deps: McpToolsDeps): McpServer {
 
   const server = new McpServer(
     {
-      name: `${PLUGIN_NAME}_notes`,
+      name: MCP_SERVER_NAME,
       version: serverVersion,
     },
     {

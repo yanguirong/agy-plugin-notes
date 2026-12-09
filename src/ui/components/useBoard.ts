@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgyModelOption,
   AgyProjectOption,
+  BootstrapPayload,
   DshDetectResult,
   DshImportResult,
   DueReminderStateMap,
   NoteRecord,
   NotesPublicSettings,
+  ReloadServerResult,
   TaskStatus,
   UpdateInstallState,
   UpdateNotice,
@@ -21,7 +23,13 @@ import {
 import { defaultDueReminderConfig, normalizeDueReminderConfig } from '../../shared/due-reminder';
 import { bridge } from '../mcp-bridge';
 import { MODEL_FALLBACK } from './tokens';
-import { hasPendingUpdateNotice, isInstallInFlight, isSameMajor } from './updateFormat';
+import {
+  hasPendingUpdateNotice,
+  isInstallInFlight,
+  isSameMajor,
+  runServerReload,
+  type ServerReloadState,
+} from './updateFormat';
 
 export type { DshDetectResult as DshStatus, NotesPublicSettings as BoardSettings, WebdavStatus };
 
@@ -36,6 +44,7 @@ export interface BoardState {
   dsh: DshDetectResult | null;
   updateNotice: UpdateNotice | null;
   updateInstall: UpdateInstallState;
+  serverReload: ServerReloadState;
   dueReminders: DueReminderStateMap;
   error: string | null;
 }
@@ -108,6 +117,7 @@ export function useBoard() {
     dsh: null,
     updateNotice: null,
     updateInstall: { status: 'idle' },
+    serverReload: { phase: 'idle' },
     dueReminders: {},
     error: null,
   });
@@ -117,6 +127,9 @@ export function useBoard() {
   const lastAutoCheckAttemptRef = useRef(0);
   const notesRef = useRef<NoteRecord[]>([]);
   notesRef.current = state.notes;
+  const updateRef = useRef({ notice: state.updateNotice, install: state.updateInstall });
+  updateRef.current = { notice: state.updateNotice, install: state.updateInstall };
+  const reloadingServerRef = useRef(false);
   const autoAttemptedVersionRef = useRef('');
 
   const applyUpdateDelta = useCallback((r: any) => {
@@ -464,6 +477,37 @@ export function useBoard() {
         }
       },
 
+      clearServerReload() {
+        setState((s) => (s.serverReload.phase === 'reloading' || s.serverReload.phase === 'idle' ? s : { ...s, serverReload: { phase: 'idle' } }));
+      },
+
+      async reloadServer(): Promise<ServerReloadState | null> {
+        if (reloadingServerRef.current) return null;
+        reloadingServerRef.current = true;
+        const { install, notice } = updateRef.current;
+        const targetVersion = install.version || notice?.version || undefined;
+        setState((s) => ({ ...s, serverReload: { phase: 'reloading', version: targetVersion } }));
+        try {
+          const outcome = await runServerReload(
+            {
+              targetVersion,
+              previousVersion: notice?.currentVersion || install.previousVersion,
+              uiChanged: install.uiChanged,
+              metadataChanged: install.metadataChanged,
+            },
+            {
+              callReload: (payload) => bridge.rpc<ReloadServerResult>('reload_server', payload),
+              bootstrap: () => bridge.rpc<BootstrapPayload>('bootstrap', { uiVisible: bridge.isPanelVisible(), clientId: bridge.clientId }),
+            },
+          );
+          if (outcome.snapshot) applySnapshot(outcome.snapshot);
+          setState((s) => ({ ...s, serverReload: outcome.state }));
+          return outcome.state;
+        } finally {
+          reloadingServerRef.current = false;
+        }
+      },
+
       async dismissDueReminders(noteIds: string[]) {
         if (!noteIds.length) return;
         const r = await bridge.rpc<any>('due_reminder_dismiss', { noteIds });
@@ -480,7 +524,7 @@ export function useBoard() {
         await bridge.rpc<any>('due_reminder_test');
       },
     }),
-    [reload, setError, upsert, mutate, applyDueReminders],
+    [reload, applySnapshot, setError, upsert, mutate, applyDueReminders],
   );
 
   // Automatic GitHub update check: 3s after load, on keep-alive panel re-entry (60s throttle),

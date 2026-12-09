@@ -227,6 +227,20 @@ export interface UpdateInstallState {
   error?: string;
   at?: number;
   restartRequired?: boolean;
+  uiChanged?: boolean;
+  metadataChanged?: boolean;
+}
+
+export interface ReloadServerResult {
+  ok: boolean;
+  scheduled: boolean;
+  delayMs?: number;
+  previousVersion: string;
+  targetVersion?: string;
+  uiChanged?: boolean;
+  metadataChanged?: boolean;
+  fallbackRequired?: boolean;
+  error?: string;
 }
 
 export interface NotesDueReminderConfig {
@@ -299,6 +313,7 @@ export interface BootstrapPayload {
   updateNotice: UpdateNotice;
   updateInstall: UpdateInstallState;
   updateSignature?: string;
+  lastReloadError?: string;
   dueReminders: DueReminderStateMap;
   dueReminderRevision?: number;
 }
@@ -343,6 +358,7 @@ export type NotesAppRpcAction =
   | 'update_dismiss'
   | 'update_install'
   | 'update_status'
+  | 'reload_server'
   | 'due_reminder_dismiss'
   | 'due_reminder_snooze'
   | 'due_reminder_test';
